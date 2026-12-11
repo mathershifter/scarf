@@ -4,16 +4,28 @@ import fcntl
 import os
 import shlex
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
 import asyncssh
 
-from scarf.drivers import Driver, from_device
-
 BytesOrStr = bytes | str
+
+class HostKeyClient(asyncssh.SSHClient):
+    """Capture a server key and optionally require a discovered fingerprint."""
+
+    def __init__(self, expected_fingerprint: str | None = None):
+        self.expected_fingerprint = expected_fingerprint
+        self.fingerprint: str | None = None
+
+    def validate_host_public_key(self, host, addr, port, key):
+        self.fingerprint = key.get_fingerprint()
+        return (
+            self.expected_fingerprint is None
+            or self.fingerprint == self.expected_fingerprint
+        )
 
 
 class DeviceError(Exception):
@@ -22,6 +34,10 @@ class DeviceError(Exception):
 
 class SessionError(DeviceError):
     pass
+
+
+class DeviceIdentityChanged(ConnectionError):
+    """The SSH host key changed between discovery and connection."""
 
 
 class StreamError(DeviceError):
@@ -68,7 +84,7 @@ class DeviceLocked(Exception):
 
 
 def lock_file(identifier: str, lock_dir: Path) -> Path:
-    """Return the Path to the .lock file for this device serial."""
+    """Return the Path to the .lock file for this device identifier."""
     return Path(lock_dir) / f"{identifier}.lock"
 
 
@@ -103,19 +119,19 @@ class Device:
         self,
         target: str,
         auth: AuthHandler | tuple[str, str] | None = None,
-        # driver: Driver | None = None,
         context: str | None = None,
         timeout: int = 10,
+        *,
+        identity: str | None = None,
     ):
-        self._driver: Driver | None = None
         self._target = target
         self._auth = self._handle_auth(auth) or PasswordHandler(username="", password="")
         self._timeout = timeout
         self._context: str | None = str(context) if context else None
+        self._identity = identity
 
         # Populated by connect() / create()
         self._conn: asyncssh.SSHClientConnection | None = None
-        self._serial: str | None = None
         self._prompt: str = ""
         # self._log = log.bind(target=target)
 
@@ -131,33 +147,47 @@ class Device:
         await self.close()
 
     async def connect(self) -> None:
-        """Open the SSH connection and bootstrap the device state."""
+        """Connect only if the server proves the fingerprint found by scanning."""
 
-        self._conn = await asyncio.wait_for(
+        if self._identity is None:
+            raise DeviceIdentityChanged(
+                f"No discovered SSH fingerprint is available for {self._target}"
+            )
+
+        host_key_client = HostKeyClient(self._identity)
+        conn = await asyncio.wait_for(
             asyncssh.connect(
                 self._target,
-                known_hosts=None,
+                # The custom validator pins the key before AsyncSSH starts
+                # user authentication. An empty set ensures the callback runs.
+                known_hosts=[],
+                client_factory=lambda: host_key_client,
                 **self._auth.get_auth_kwargs(),
             ),
             timeout=self._timeout,
         )
-
-        self._driver = await self._get_driver()
+        self._conn = conn
+        try:
+            if host_key_client.fingerprint != self._identity:
+                raise DeviceIdentityChanged(
+                    f"SSH identity at {self._target} changed after discovery"
+                )
+        except BaseException:
+            self._conn = None
+            conn.close()
+            with suppress(asyncssh.Error, OSError, TimeoutError):
+                await conn.wait_closed()
+            raise
 
         # self._log.info("connected")
 
     async def close(self) -> None:
         """Close the SSH connection."""
-        if self._conn is not None:
-            self._conn.close()
-            self._conn = None
-
-
-    async def _get_driver(self) -> Driver | None:
-        if self._driver is not None:
-            return self._driver
-
-        return await from_device(self)  # type: ignore[arg-type]
+        conn, self._conn = self._conn, None
+        if conn is not None:
+            conn.close()
+            with suppress(asyncssh.Error, OSError, TimeoutError):
+                await conn.wait_closed()
 
 
     def _prefixed(self, cmd: str) -> str:
@@ -272,21 +302,14 @@ class Device:
         return self._conn
 
     @property
-    def driver(self) -> Driver | None:
-        return self._driver
-
-    @property
-    def serial(self) -> str:
-        return self._driver.serial_number if self._driver else "(unknown)"
-
-    @property
     def target(self) -> str:
         return self._target
 
     @property
-    def prompt(self) -> str:
-        return self._prompt
+    def identity(self) -> str | None:
+        """SSH server host-key fingerprint, when known."""
+        return self._identity
 
     @property
-    def hostname(self) -> str:
-        return self._driver.hostname if self._driver else "(unknown)"
+    def prompt(self) -> str:
+        return self._prompt

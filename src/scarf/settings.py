@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     base_dir: Path = Field(validation_alias="SCARF_BASE_DIR", default=_base_dir)
     username: str = Field(validation_alias="SCARF_SSH_USERNAME", default="admin")
     password: str = Field(validation_alias="SCARF_SSH_PASSWORD", default="password")
+    max_hosts: int = Field(validation_alias="SCARF_MAX_HOSTS", default=65_536)
     log_dir: Path = Field(validation_alias="SCARF_LOG_DIR", default=Path.cwd())
     lock_dir: Path = Field(validation_alias="SCARF_LOCK_DIR", default=Path(gettempdir()) / "scarf_locks")
 
