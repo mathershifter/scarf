@@ -199,7 +199,7 @@ class Device:
         if not self._context:
             return cmd
 
-        return f'cd "{shlex.quote(self._context)}" && {cmd}'
+        return f"cd {shlex.quote(self._context)} && {cmd}"
 
 
     def _handle_auth(self, auth: AuthHandler | tuple[str, str] | None) -> AuthHandler | None:
