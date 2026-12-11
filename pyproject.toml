@@ -11,9 +11,11 @@ dependencies = [
     "asyncssh>=2.23.1",
     "click>=8.4.1",
     "filelock>=3.29.4",
+    "ntc-templates>=9.4.1",
     "pydantic-settings>=2.14.2",
     "rich>=15.0.0",
     "structlog>=26.1.0",
+    "textfsm>=2.1.2",
 ]
 
 [project.scripts]
