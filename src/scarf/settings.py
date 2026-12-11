@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from pathlib import Path
 from tempfile import gettempdir
 
@@ -20,3 +21,25 @@ class Settings(BaseSettings):
         if self.username and self.password:
             return (self.username, self.password)
         return None
+
+
+def configure_settings(
+    *,
+    targets: Iterable[str],
+    username: str,
+    password: str,
+    max_hosts: int,
+    log_dir: Path,
+    lock_dir: Path,
+) -> Settings:
+    settings = Settings()
+    selected_targets = list(targets)
+    if selected_targets:
+        settings.targets = selected_targets
+    settings.username = username
+    settings.password = password
+    settings.max_hosts = max_hosts
+    settings.log_dir = log_dir
+    settings.lock_dir = lock_dir
+    settings.log_dir.mkdir(parents=True, exist_ok=True)
+    return settings
