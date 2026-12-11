@@ -1,10 +1,12 @@
 import asyncio
+import json
 from importlib.metadata import version
 from pathlib import Path
 
 import asyncssh
 import click
 import rich
+from ntc_templates.parse import parse_output as ntc_parse_output
 from rich.console import Console
 
 from scarf.device import AuthHandler, Device, DeviceError
@@ -270,6 +272,19 @@ def scan(ctx, rate, watch):
 @cli.command()
 @click.argument("command", nargs=-1, required=True)
 @click.option("--watch", is_flag=True, help="Repeat discovery and run on new devices")
+@click.option("--parse", "parse_output", is_flag=True, help="Parse command output with an NTC TextFSM template")
+@click.option("--platform", help="NTC platform name, such as arista_eos (required with --parse)")
+@click.option(
+    "--template-dir",
+    type=click.Path(
+        file_okay=False,
+        dir_okay=True,
+        exists=True,
+        readable=True,
+        path_type=Path,
+    ),
+    help="Custom TextFSM template directory containing an NTC-compatible index",
+)
 @click.option(
     "-r",
     "--rate",
@@ -279,11 +294,43 @@ def scan(ctx, rate, watch):
     help="Seconds between watch passes",
 )
 @click.pass_context
-def run(ctx, command, watch, rate):
+def run(ctx, command, watch, parse_output, platform, template_dir, rate):
     """Execute an arbitrary shell command on each discovered endpoint."""
+    if parse_output and not platform:
+        raise click.UsageError("--platform is required when --parse is set")
+    if not parse_output and (platform or template_dir):
+        raise click.UsageError("--platform and --template-dir require --parse")
 
     async def body(device: Device, prefix: str) -> None:
-        async for line in device.stream(" ".join(command)):
+        command_line = " ".join(command)
+        if parse_output:
+            lines = [line async for line in device.stream(command_line)]
+            try:
+                records = ntc_parse_output(
+                    platform=platform,
+                    command=command_line,
+                    data="\n".join(lines),
+                    template_dir=str(template_dir) if template_dir else None,
+                )
+            # ntc-templates wraps command/template matching failures, but raw
+            # index and template-loading errors can escape from its setup code.
+            except Exception as exc:  # noqa: BLE001
+                console.log(
+                    f"[red]Could not parse {command_line!r} on {device.target}: {exc}[/red]"
+                )
+                return
+
+            result = {
+                "target": device.target,
+                "identity": device.identity,
+                "platform": platform,
+                "command": command_line,
+                "results": records,
+            }
+            rich.print_json(json.dumps(result))
+            return
+
+        async for line in device.stream(command_line):
             rich.print(f"{prefix}{line}")
 
     _dispatch(
