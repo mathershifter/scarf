@@ -25,7 +25,7 @@ async def _dispatch(
     *,
     watch: bool = False,
     rate: float = 10,
-) -> None:
+) -> int:
     scanner = Scanner(
         settings.targets,
         auth=settings.auth,
@@ -36,6 +36,7 @@ async def _dispatch(
     active: dict[str, tuple[str | None, asyncio.Task[None]]] = {}
     condition = asyncio.Condition()
     closing = False
+    discovered = 0
 
     async def run_device(candidate: Device) -> None:
         console.log(f"[cyan]Found {candidate.target}, attempting connection...[/cyan]")
@@ -94,6 +95,7 @@ async def _dispatch(
                     condition.notify_all()
                 continue
 
+            discovered += 1
             async with condition:
                 # Keep at most one not-yet-started command per endpoint.
                 pending[candidate.target] = candidate
@@ -105,6 +107,7 @@ async def _dispatch(
             closing = True
             condition.notify_all()
         await asyncio.gather(*workers)
+        return discovered
     except BaseException:
         async with condition:
             pending.clear()
@@ -190,4 +193,16 @@ async def run_command(
         async for line in device.stream(command_line):
             rich.print(f"{prefix}{line}")
 
-    await _dispatch(settings, body, watch=watch, rate=rate)
+    if watch:
+        console.log(
+            "Watching for SSH-reachable devices; command will run when one is found."
+        )
+        await _dispatch(settings, body, watch=True, rate=rate)
+        return
+
+    discovered = await _dispatch(settings, body, watch=False, rate=rate)
+    if discovered == 0:
+        console.log(
+            "[yellow]No SSH-reachable devices found; command was not run. "
+            "Check the target configuration and SSH reachability.[/yellow]"
+        )
