@@ -7,9 +7,10 @@ runs arbitrary shell commands on devices it can authenticate to. It supports a
 one-pass scan and an ongoing watch mode for lab and bench-test environments,
 where devices may appear and reuse IP addresses.
 
-Command output is raw by default. A caller can opt into TextFSM parsing with an
-NTC template by specifying the platform and command. Scarf does not identify a
-network operating system or select a template from the SSH fingerprint.
+`run` captures command output, while `stream` prints lines as they arrive. A
+caller can opt into TextFSM parsing with an NTC template through `run` by
+specifying the platform and command. Scarf does not identify a network
+operating system or select a template from the SSH fingerprint.
 
 The current tool is for SSH discovery, command execution, and optional command
 output parsing. Platform drivers and their collection models have been removed.
@@ -23,15 +24,15 @@ Click CLI (src/scarf/cli.py)
        ▼
 Application services (src/scarf/application.py)
        ├── Scanner (src/scarf/scanner.py): probe and track endpoints
-       ├── Device  (src/scarf/device.py): pin SSH identity, connect, run/stream
+       ├── Device  (src/scarf/device.py): optionally verify identity, run/stream
        └── NTC TextFSM: optionally parse command output
 
 Settings (src/scarf/settings.py): CLI and environment configuration
 ```
 
 The CLI registers commands and options. The application module owns scanning,
-command dispatch, output handling, and TextFSM parsing. `Device` is independent
-of platform-specific drivers.
+command dispatch, and output handling. `Result` handles TextFSM parsing.
+`Device` is independent of platform-specific drivers.
 
 ## 3. CLI
 
@@ -49,6 +50,8 @@ Global options go before the subcommand.
 | `--max-hosts` | `SCARF_MAX_HOSTS` | `65536` | Maximum unique addresses in the target set |
 | `--lock-dir` | `SCARF_LOCK_DIR` | `$TMPDIR/scarf_locks` | Per-device lock directory setting |
 | `--log-dir` | `SCARF_LOG_DIR` | current directory | Log directory setting |
+| `--no-host-key-check` | `SCARF_VERIFY_HOST_KEY` | enabled | Disable SSH host-key verification |
+| `--allow-ip-reuse` | `SCARF_ALLOW_IP_REUSE` | disabled | Use known hosts instead of the probe fingerprint when connecting |
 
 If `--target` is omitted, `SCARF_TARGETS` is used. Explicit CLI targets replace
 the environment target list. `SCARF_BASE_DIR` is also accepted by `Settings`.
@@ -79,16 +82,17 @@ scarf --target 192.0.2.0/24 scan --watch --rate 2
 
 ### `scarf run <command...>`
 
-Connects to each discovered endpoint, then runs the command. By default it scans
-once. `--watch` keeps discovering devices and runs the command when a new
-endpoint identity appears. Command execution is concurrent with discovery, with
-eight command workers. Pending work is coalesced per IP address.
+Connects to each discovered endpoint, runs the command to completion, then
+prints its captured stdout. By default it scans once. `--watch` keeps
+discovering devices and runs the command when a new endpoint identity appears.
+Command execution is concurrent with discovery, with eight command workers.
+Pending work is coalesced per IP address.
 
-Raw command output is the default. `--parse --platform <name>` parses the full
-command output using the NTC TextFSM template matching that platform and
-command. The `--platform` value is required with `--parse` and must match an
-entry in the selected NTC template index. `--template-dir` may point to a
-custom directory containing templates and an NTC-compatible `index` file.
+`--parse --platform <name>` parses the captured output using the NTC TextFSM
+template matching that platform and command. Parsing is intended for finite
+output commands. The `--platform` value is required with `--parse` and must
+match an entry in the selected NTC template index. `--template-dir` may point
+to a custom directory containing templates and an NTC-compatible `index` file.
 `--platform` and `--template-dir` are only accepted with `--parse`.
 
 Parsed output is JSON containing the target, SSH fingerprint, platform,
@@ -103,8 +107,23 @@ scarf --target 192.0.2.0/24 run --watch show version
 scarf --target 192.0.2.0/24 run --parse --platform arista_eos show version
 ```
 
-The command arguments are joined with spaces before being sent to the remote
-shell and before template lookup.
+### `scarf stream <command...>`
+
+Connects to each discovered endpoint and prints command output lines as they
+arrive. By default it scans once. `--watch` keeps discovering devices and
+starts the command when a new endpoint identity appears. It uses the same
+concurrent discovery and per-IP pending-work behavior as `run`.
+
+Examples:
+
+```sh
+scarf --target 192.0.2.0/24 stream show logging
+scarf --target 192.0.2.0/24 stream --watch show logging
+```
+
+Both commands join their arguments with spaces before sending them to the
+remote shell. The `run` command also uses the joined command for template
+lookup.
 
 ## 4. Target expansion and host limits
 
@@ -128,11 +147,19 @@ SSH protocol error fails only that endpoint's probe. An SSH `PermissionDenied`
 response still means an SSH server is reachable; successful authentication is
 handled later when Scarf runs a command.
 
-During SSH key exchange, Scarf records the server host-key fingerprint. The
-probe accepts the key for discovery. Before sending user authentication during
-`Device.connect()`, Scarf requires the server to present the same fingerprint.
-The fingerprint identifies the SSH server key; changing the key is treated as
-a new identity.
+During SSH key exchange, the scanner records the server host-key fingerprint
+and accepts the key for discovery. A scanner-created `Device` receives that
+fingerprint and requires the same key before sending user authentication.
+Directly constructed `Device` instances without an `identity` validate the key
+against AsyncSSH's configured known-hosts file and leave `Device.identity`
+unset. The fingerprint is used by the scanner to identify devices across watch
+passes; changing it at a reused IP is treated as a new identity.
+
+`Scanner(allow_ip_reuse=True)` skips the fingerprint pin between probing and
+connecting, and instead checks the connecting key against known hosts. This
+permits a different, already trusted server to appear at an IP after the probe.
+`known_hosts=None` disables host-key validation; the CLI exposes this as
+`--no-host-key-check`.
 
 The watch scanner tracks endpoint presence by IP and identity by fingerprint:
 
@@ -157,6 +184,8 @@ key causes it to appear as a new identity.
   `count` can limit the number of passes for callers using the API directly.
 - `concurrency`, `timeout`, and `max_hosts` can be set when constructing a
   `Scanner`; defaults are 100 probes, 10 seconds, and 65,536 unique addresses.
+- `allow_ip_reuse=True` uses the configured known-hosts file instead of pinning
+  the fingerprint observed during the probe.
 
 The CLI dispatch in `src/scarf/application.py` uses eight workers for device
 commands. A lost event removes matching pending work and cancels a matching
@@ -167,14 +196,26 @@ finish; watch mode keeps probing while commands run.
 
 `Device` is defined in `src/scarf/device.py`.
 
-- `connect()` pins the discovered SSH fingerprint before authentication.
-- `run(command)` returns exit status, standard output, and standard error.
+- `connect()` checks a supplied `identity` before authentication. Without an
+  identity, it checks AsyncSSH's configured known-hosts file. Pass
+  `known_hosts=None` to disable host-key verification or a path to use a
+  specific known-hosts file.
+- Set `verify_identity=False` to use known hosts instead of a supplied scanner
+  fingerprint. `Scanner(allow_ip_reuse=True)` uses this mode.
 - `stream(command)` yields output lines and raises `StreamError` on non-zero
   command exit status.
-- `send_command()` raises `RunError` on non-zero status.
+- `run(command)` returns a `Result` with target, identity, command,
+  exit status, stdout, and stderr.
+- `send_command()` returns stdout and raises `RunError` on non-zero status.
 - `close()` closes the SSH connection; async context-manager use also closes it.
 - `context()` and `_prefixed()` can prefix commands with a remote working
   directory.
+
+`Device` is exported from `scarf`, so callers can use
+`from scarf import Device`. `auth` may be omitted to use AsyncSSH's default
+username and authentication methods, or set to an `(username, password)` tuple.
+When a scanner-supplied `identity` is present, it takes precedence over
+`known_hosts` unless host-key checking is disabled with `known_hosts=None`.
 
 Command execution uses the credentials supplied through CLI options or
 environment variables. The scanner probe itself is only used to detect SSH
@@ -182,12 +223,21 @@ reachability and identify the server key.
 
 ## 8. TextFSM templates
 
-The parser uses `ntc_templates.parse.parse_output()` with the explicit
-`platform`, command, and captured output. `ntc-templates` supplies its template
-index and bundled templates; custom directories must provide an NTC-compatible
-index. Template availability is determined by the installed index. For a
-platform or command without a bundled template, supply a custom template
-directory.
+The public `Result` model is available from `scarf` and defined in
+`src/scarf/result.py`. `Device.run()` returns this model with the target, SSH
+fingerprint, command, exit status, stdout, and stderr. Calling
+`result.parse(platform=...)` uses `ntc_templates.parse.parse_output()` with the
+explicit platform, command, and captured stdout, returning a copy with parsed
+records. The `to_json` property serializes the full result. The
+`to_parsed_dict` and `to_parsed_json` properties provide the CLI's parsed output
+shape. The CLI uses the same model for `run --parse` output.
+For a directly constructed `Device` without an `identity`, the result's
+`identity` field is `None`.
+
+`ntc-templates` supplies its template index and bundled templates; custom
+directories must provide an NTC-compatible index. Template availability is
+determined by the installed index. For a platform or command without a bundled
+template, supply a custom template directory.
 
 The parser is opt-in and does not affect raw command execution. Scarf does not
 infer an operating system from the SSH key or run platform-specific detection

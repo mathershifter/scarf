@@ -3,7 +3,7 @@ import enum
 import fcntl
 import os
 import shlex
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -11,7 +11,12 @@ from typing import Any
 
 import asyncssh
 
+from scarf.result import Result
+
 BytesOrStr = bytes | str
+KnownHosts = str | bytes | Sequence[str] | Path | None
+# AsyncSSH treats an empty list as a request for its default known_hosts file.
+_EMPTY_KNOWN_HOSTS = b"\n"
 
 class HostKeyClient(asyncssh.SSHClient):
     """Capture a server key and optionally require a discovered fingerprint."""
@@ -37,7 +42,7 @@ class SessionError(DeviceError):
 
 
 class DeviceIdentityChanged(ConnectionError):
-    """The SSH host key changed between discovery and connection."""
+    """The SSH host key doesn't match the expected identity."""
 
 
 class StreamError(DeviceError):
@@ -112,7 +117,9 @@ class Device:
     """Async SSH device backed by asyncssh.
 
     Use the async context manager ``async with Device(...) as device:`` to
-    ensure the connection is closed when done.
+    ensure the connection is closed when done. When ``identity`` is omitted,
+    the host key is checked against ``known_hosts``. Pass ``known_hosts=None``
+    to disable that check, or pass an identity to pin a scanner-discovered key.
     """
 
     def __init__(
@@ -123,12 +130,18 @@ class Device:
         timeout: int = 10,
         *,
         identity: str | None = None,
+        known_hosts: KnownHosts = (),
+        verify_identity: bool = True,
     ):
         self._target = target
-        self._auth = self._handle_auth(auth) or PasswordHandler(username="", password="")
+        self._auth = self._handle_auth(auth)
         self._timeout = timeout
         self._context: str | None = str(context) if context else None
         self._identity = identity
+        self._known_hosts = (
+            str(known_hosts) if isinstance(known_hosts, Path) else known_hosts
+        )
+        self._verify_identity = verify_identity
 
         # Populated by connect() / create()
         self._conn: asyncssh.SSHClientConnection | None = None
@@ -147,30 +160,31 @@ class Device:
         await self.close()
 
     async def connect(self) -> None:
-        """Connect only if the server proves the fingerprint found by scanning."""
-
-        if self._identity is None:
-            raise DeviceIdentityChanged(
-                f"No discovered SSH fingerprint is available for {self._target}"
-            )
-
-        host_key_client = HostKeyClient(self._identity)
+        """Connect using known hosts, or verify a scanner-supplied identity."""
+        auth_kwargs = self._auth.get_auth_kwargs() if self._auth is not None else {}
+        known_hosts = self._known_hosts
+        client_factory = None
+        host_key_client: HostKeyClient | None = None
+        if known_hosts is not None and self._identity and self._verify_identity:
+            # A discovered fingerprint is the trust source for scanner-created
+            # devices. Do not let a separate known_hosts entry override it.
+            known_hosts = _EMPTY_KNOWN_HOSTS
+            host_key_client = HostKeyClient(self._identity)
+            client_factory = lambda: host_key_client
         conn = await asyncio.wait_for(
             asyncssh.connect(
                 self._target,
-                # The custom validator pins the key before AsyncSSH starts
-                # user authentication. An empty set ensures the callback runs.
-                known_hosts=[],
-                client_factory=lambda: host_key_client,
-                **self._auth.get_auth_kwargs(),
+                known_hosts=known_hosts,
+                client_factory=client_factory,
+                **auth_kwargs,
             ),
             timeout=self._timeout,
         )
         self._conn = conn
         try:
-            if host_key_client.fingerprint != self._identity:
+            if host_key_client and host_key_client.fingerprint != self._identity:
                 raise DeviceIdentityChanged(
-                    f"SSH identity at {self._target} changed after discovery"
+                    f"SSH identity at {self._target} does not match the expected fingerprint"
                 )
         except BaseException:
             self._conn = None
@@ -220,10 +234,11 @@ class Device:
         finally:
             self._context = _saved_context
 
-    async def run(self, cmd: str) -> tuple[int, BytesOrStr, BytesOrStr]:
-        """Run *cmd* in the workspace directory and return stdout."""
+    async def run(self, cmd: str) -> Result:
+        """Run *cmd* and return its status, output, and device metadata."""
         assert self._conn is not None, "not connected"
 
+        command = cmd
         cmd = self._prefixed(cmd)
 
         result = await self._conn.run(cmd)
@@ -243,12 +258,14 @@ class Device:
         if result.stdout is None:
             result.stdout = ""
 
-        # if result.stdout:
-        #     for line in result.stdout.splitlines():
-        #         self._log.info("run", line=line, cmd=cmd)
-        # result.stdout
-        # result.stderr
-        return result.exit_status, result.stdout, result.stderr
+        return Result(
+            target=self.target,
+            identity=self.identity,
+            command=command,
+            exit_status=result.exit_status,
+            stdout=result.stdout,
+            stderr=result.stderr,
+        )
 
     async def stream(self, cmd: str) -> AsyncIterator[str]:
         """Run *cmd* and yield stdout lines as they arrive. Raises StreamError on non-zero exit."""
@@ -261,7 +278,7 @@ class Device:
                 if isinstance(line, bytes):
                     line = line.decode("utf-8")
                 stripped = line.rstrip("\n")
-                # self._log.info("stream", line=stripped, cmd=cmd)
+
                 yield stripped
 
             complete = await process.wait()
@@ -277,12 +294,13 @@ class Device:
 
     async def send_command(self, cmd: str) -> BytesOrStr:
         """Run *cmd* in the workspace directory and return stdout."""
-        async with self.context():
-            status, out, err = await self.run(cmd)
-        if status != 0:
-            raise RunError(f"Command returned non-zero status: {status} {err}")
+        result = await self.run(cmd)
+        if result.exit_status != 0:
+            raise RunError(
+                f"Command returned non-zero status: {result.exit_status} {result.stderr}"
+            )
 
-        return out
+        return result.stdout
 
     async def stream_command(self, cmd: str) -> AsyncIterator[str]:
         """Run *cmd* in the workspace directory and yield stdout lines.

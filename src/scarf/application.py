@@ -1,14 +1,12 @@
 import asyncio
-import json
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 
 import asyncssh
 import rich
-from ntc_templates.parse import parse_output as ntc_parse_output
 from rich.console import Console
 
-from scarf.device import Device, DeviceError
+from scarf.device import Device, DeviceError, RunError
 from scarf.scanner import Scanner, SentinelDevice
 from scarf.settings import Settings
 
@@ -19,6 +17,16 @@ class CommandUsageError(ValueError):
     """A command option combination is invalid for the requested operation."""
 
 
+def _scanner(settings: Settings) -> Scanner:
+    return Scanner(
+        settings.targets,
+        auth=settings.auth,
+        max_hosts=settings.max_hosts,
+        known_hosts=() if settings.verify_host_key else None,
+        allow_ip_reuse=settings.allow_ip_reuse,
+    )
+
+
 async def _dispatch(
     settings: Settings,
     body: Callable[[Device, str], Awaitable[None]],
@@ -26,11 +34,7 @@ async def _dispatch(
     watch: bool = False,
     rate: float = 10,
 ) -> int:
-    scanner = Scanner(
-        settings.targets,
-        auth=settings.auth,
-        max_hosts=settings.max_hosts,
-    )
+    scanner = _scanner(settings)
     devices = scanner.scan(rate=rate) if watch else scanner.scan_once()
     pending: dict[str, Device] = {}
     active: dict[str, tuple[str | None, asyncio.Task[None]]] = {}
@@ -70,7 +74,8 @@ async def _dispatch(
             try:
                 await command_task
             except asyncio.CancelledError:
-                if asyncio.current_task().cancelling():
+                _tsk = asyncio.current_task()
+                if _tsk and _tsk.cancelling():
                     raise
                 # The command was cancelled because its endpoint disappeared.
             finally:
@@ -122,21 +127,12 @@ async def _dispatch(
 
 
 async def show_info(settings: Settings) -> None:
-    scanner = Scanner(
-        settings.targets,
-        auth=settings.auth,
-        max_hosts=settings.max_hosts,
-    )
-    async for device in scanner.scan_once():
+    async for device in _scanner(settings).scan_once():
         rich.print(f"{device.target}\t{device.identity or 'unknown fingerprint'}")
 
 
 async def scan_targets(settings: Settings, *, rate: float, watch: bool) -> None:
-    scanner = Scanner(
-        settings.targets,
-        auth=settings.auth,
-        max_hosts=settings.max_hosts,
-    )
+    scanner = _scanner(settings)
     devices = scanner.scan(rate=rate) if watch else scanner.scan_once()
     async for device in devices:
         if isinstance(device, SentinelDevice):
@@ -144,6 +140,28 @@ async def scan_targets(settings: Settings, *, rate: float, watch: bool) -> None:
         else:
             identity = device.identity or "unknown fingerprint"
             console.log(f"[bold green]Found {device.target} ({identity})[/bold green]")
+
+
+async def _dispatch_command(
+    settings: Settings,
+    body: Callable[[Device, str], Awaitable[None]],
+    *,
+    watch: bool,
+    rate: float,
+) -> None:
+    if watch:
+        console.log(
+            "Watching for SSH-reachable devices; command will start when one is found."
+        )
+        await _dispatch(settings, body, watch=True, rate=rate)
+        return
+
+    discovered = await _dispatch(settings, body, watch=False, rate=rate)
+    if discovered == 0:
+        console.log(
+            "[yellow]No SSH-reachable devices found; command was not run. "
+            "Check the target configuration and SSH reachability.[/yellow]"
+        )
 
 
 async def run_command(
@@ -163,15 +181,18 @@ async def run_command(
 
     command_line = " ".join(command)
 
-    async def body(device: Device, prefix: str) -> None:
+    async def run_on_device(device: Device, prefix: str) -> None:
+        result = await device.run(command_line)
         if parse_output:
-            lines = [line async for line in device.stream(command_line)]
+            if result.exit_status != 0:
+                raise RunError(
+                    f"Command returned non-zero status: {result.exit_status} "
+                    f"{result.stderr}"
+                )
+            assert platform is not None
             try:
-                records = ntc_parse_output(
-                    platform=platform,
-                    command=command_line,
-                    data="\n".join(lines),
-                    template_dir=str(template_dir) if template_dir else None,
+                parsed_result = result.parse(
+                    platform=platform, template_dir=template_dir
                 )
             # ntc-templates may let raw index/template errors escape its wrapper.
             except Exception as exc:  # noqa: BLE001
@@ -179,30 +200,33 @@ async def run_command(
                     f"[red]Could not parse {command_line!r} on {device.target}: {exc}[/red]"
                 )
                 return
-
-            result = {
-                "target": device.target,
-                "identity": device.identity,
-                "platform": platform,
-                "command": command_line,
-                "results": records,
-            }
-            rich.print_json(json.dumps(result))
+            rich.print_json(parsed_result.to_parsed_json)
             return
 
+        output = result.stdout
+        if isinstance(output, bytes):
+            output = output.decode("utf-8")
+        for line in output.splitlines():
+            rich.print(f"{prefix}{line}")
+        if result.exit_status != 0:
+            raise RunError(
+                f"Command returned non-zero status: {result.exit_status} {result.stderr}"
+            )
+
+    await _dispatch_command(settings, run_on_device, watch=watch, rate=rate)
+
+
+async def stream_command(
+    settings: Settings,
+    command: Sequence[str],
+    *,
+    watch: bool,
+    rate: float,
+) -> None:
+    command_line = " ".join(command)
+
+    async def stream_on_device(device: Device, prefix: str) -> None:
         async for line in device.stream(command_line):
             rich.print(f"{prefix}{line}")
 
-    if watch:
-        console.log(
-            "Watching for SSH-reachable devices; command will run when one is found."
-        )
-        await _dispatch(settings, body, watch=True, rate=rate)
-        return
-
-    discovered = await _dispatch(settings, body, watch=False, rate=rate)
-    if discovered == 0:
-        console.log(
-            "[yellow]No SSH-reachable devices found; command was not run. "
-            "Check the target configuration and SSH reachability.[/yellow]"
-        )
+    await _dispatch_command(settings, stream_on_device, watch=watch, rate=rate)
