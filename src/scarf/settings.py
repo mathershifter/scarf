@@ -12,6 +12,8 @@ class Settings(BaseSettings):
     username: str = Field(validation_alias="SCARF_SSH_USERNAME", default="admin")
     password: str = Field(validation_alias="SCARF_SSH_PASSWORD", default="password")
     max_hosts: int = Field(validation_alias="SCARF_MAX_HOSTS", default=65_536)
+    verify_host_key: bool = Field(validation_alias="SCARF_VERIFY_HOST_KEY", default=True)
+    allow_ip_reuse: bool = Field(validation_alias="SCARF_ALLOW_IP_REUSE", default=False)
     log_dir: Path = Field(validation_alias="SCARF_LOG_DIR", default=Path.cwd())
     lock_dir: Path = Field(validation_alias="SCARF_LOCK_DIR", default=Path(gettempdir()) / "scarf_locks")
 
@@ -31,6 +33,8 @@ def configure_settings(
     max_hosts: int,
     log_dir: Path,
     lock_dir: Path,
+    verify_host_key: bool | None = None,
+    allow_ip_reuse: bool | None = None,
 ) -> Settings:
     settings = Settings()
     selected_targets = list(targets)
@@ -39,6 +43,10 @@ def configure_settings(
     settings.username = username
     settings.password = password
     settings.max_hosts = max_hosts
+    if verify_host_key is not None:
+        settings.verify_host_key = verify_host_key
+    if allow_ip_reuse is not None:
+        settings.allow_ip_reuse = allow_ip_reuse
     settings.log_dir = log_dir
     settings.lock_dir = lock_dir
     settings.log_dir.mkdir(parents=True, exist_ok=True)
