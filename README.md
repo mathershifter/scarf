@@ -4,6 +4,12 @@ Scarf scans lab subnets for SSH servers or connects directly to a supplied host,
 tracks scanned devices by SSH host-key fingerprint, and runs arbitrary commands.
 Requires Python 3.12 or newer; install dependencies with `uv sync`.
 
+See the [user quickstart](docs/quickstart/user.md),
+[command tutorial](docs/tutorials/commands.md),
+[Python API reference](docs/api/device.md),
+[development quickstart](docs/quickstart/development.md), and
+[contributing guide](docs/contributing.md).
+
 ```sh
 # Probe the range once
 scarf --scan 192.0.2.0/24 scan --once
@@ -87,6 +93,7 @@ target, identity, and command. Parsing returns a `ParsedResult`:
 
 ```python
 from scarf import Device, ParsedResult, Result
+
 
 async def main():
     async with Device("192.0.2.10", auth=("admin", "password")) as device:
