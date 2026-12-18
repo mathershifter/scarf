@@ -1,22 +1,25 @@
-# Tutorial: run and stream commands
+# Tutorial: choose targets and run commands
 
-This tutorial covers the two ways Scarf selects devices and the difference
-between `run` and `stream`.
+Scarf has two target modes: direct connection with `--target`, and SSH
+discovery with `--scan`. Use `run` for completed output and `stream` for
+incremental output.
 
-## Run against an explicit host
+## Connect directly
 
-Use `--target` to connect without scanning:
+Use a hostname or IP address when you already know which device to reach:
 
 ```sh
 scarf --target switch-a.example.com run show version
 ```
 
-The target string is kept in output and result metadata. Host-key checks use
-AsyncSSH's configured known-hosts file unless disabled explicitly.
+The target is used as supplied in output and results. Scarf does not probe it
+before connecting; AsyncSSH resolves a hostname as part of the SSH connection.
+Direct connections use the configured known-hosts file unless host-key checking
+is disabled.
 
-## Run across a discovered range
+## Discover and run
 
-Use `--scan` for IP ranges. The CLI probes once by default for `run`:
+Use an address or network with `--scan` to discover SSH devices:
 
 ```sh
 scarf --scan 192.0.2.0/24 run show version
@@ -29,17 +32,18 @@ appears:
 scarf --scan 192.0.2.0/24 run --watch show version
 ```
 
-Scarf tracks scanned endpoints by IP and SSH host-key fingerprint. If a device
-at an IP changes its host key, the scanner treats it as a new identity.
+The scanner tracks devices by IP and host-key fingerprint. A changed key at a
+reused IP is reported as a new identity.
 
-## Stream long-running output
+## Stream output
 
-`stream` emits command output lines as they arrive:
+`stream` writes each output line as it arrives:
 
 ```sh
 scarf --target switch-a.example.com stream show logging
 scarf --scan 192.0.2.0/24 stream --watch show logging
 ```
 
-Use `run` for finite output and optional TextFSM parsing. Use `stream` when
-incremental output matters.
+For a finite command where you need structured output, use `run --parse` with
+an explicit NTC platform. See the [user quickstart](../quickstart/user.md) for
+an example.

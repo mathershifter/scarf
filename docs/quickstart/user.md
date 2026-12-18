@@ -1,26 +1,26 @@
 # User quickstart
 
-Scarf needs Python 3.12 or newer. Install the project with `uv sync`, then
-choose direct connection with `--target` or host discovery with `--scan`.
+Scarf requires Python 3.12 or newer. Install it with `uv sync`, then select
+direct connection with `--target` or network discovery with `--scan`.
 
-## Connect directly
+## Connect to named hosts
 
-Direct targets are hostnames or IP addresses. Scarf does not probe them first;
-SSH host-key verification uses AsyncSSH's configured known-hosts file by
-default.
+`--target` accepts hostnames and IP addresses. Scarf connects directly without
+probing first and uses AsyncSSH's configured known-hosts file for host-key
+verification by default.
 
 ```sh
 scarf --target switch-a.example.com run show version
 scarf --target switch-a.example.com stream show logging
 ```
 
-`run` collects output until the command finishes. `stream` prints lines as they
+`run` collects the command output until it exits. `stream` prints lines as they
 arrive, which is useful for long-running commands.
 
-## Discover devices
+## Discover devices on a network
 
-Use `--scan` for IP addresses or CIDR ranges. Scarf checks the SSH host key
-during discovery, then uses that fingerprint when connecting to a discovered
+`--scan` accepts IPv4 or IPv6 addresses and CIDR networks. Scarf probes each
+address and checks the discovered host-key fingerprint when it connects to a
 device.
 
 ```sh
@@ -29,18 +29,38 @@ scarf --scan 192.0.2.0/24 run show version
 scarf --scan 192.0.2.0/24 stream --watch show logging
 ```
 
-`--watch` is available with `run` and `stream` only in scan mode. `--target`
-and `--scan` cannot be combined. `SCARF_TARGETS` and `SCARF_SCAN` can provide
-the same selections as JSON lists; set only one of them.
+`--watch` is available for `run` and `stream` only with `--scan`. `scan` and
+`info` also require `--scan`. Choose either `--target` or `--scan` for an
+invocation.
 
-## Parse command output
+## Configure targets with the environment
 
-For finite output, `run --parse` uses an NTC TextFSM template:
+`SCARF_TARGETS` selects direct hosts, and `SCARF_SCAN` selects scan addresses.
+Each variable contains a JSON list. Set only one; setting both produces a CLI
+usage error.
+
+```sh
+export SCARF_TARGETS='["switch-a.example.com", "192.0.2.10"]'
+scarf run show version
+```
+
+For scanning instead:
+
+```sh
+export SCARF_SCAN='["192.0.2.0/24"]'
+scarf scan --once
+```
+
+Other configuration includes `SCARF_SSH_USERNAME`, `SCARF_SSH_PASSWORD`,
+`SCARF_MAX_HOSTS`, `SCARF_VERIFY_HOST_KEY`, and `SCARF_ALLOW_IP_REUSE`. See
+[SPEC.md](../../SPEC.md#3-cli) for the complete option and environment list.
+
+## Parse finite output
+
+`run --parse` uses an NTC TextFSM template. Specify the platform explicitly:
 
 ```sh
 scarf --target switch-a.example.com run --parse --platform arista_eos show version
 ```
 
 Use `--template-dir` to provide custom templates and an NTC-compatible `index`.
-See the [full CLI description](../../SPEC.md#3-cli) for options and
-configuration details.
