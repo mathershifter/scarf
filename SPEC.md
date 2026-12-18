@@ -265,8 +265,8 @@ commands.
 
 Settings are managed by the `pydantic-settings` `Settings` model. The project
 requires Python 3.12 or newer and uses `uv` for dependency management. Runtime
-dependencies include `asyncssh`, Click, `ntc-templates`, `textfsm`, Rich, and
-`pydantic-settings`.
+dependencies include `asyncssh`, `cryptography`, Click, `ntc-templates`,
+`textfsm`, Rich, and `pydantic-settings`.
 
 Development commands from a worktree:
 

@@ -29,3 +29,15 @@ compensating checks, owner, and removal condition in
 - SSH device operations: `src/scarf/device.py`
 - Results and parsing: `src/scarf/result.py`
 - Tests: `tests/`
+
+## AsyncSSH deprecation warning filter
+
+AsyncSSH currently imports legacy DSA types from Cryptography and emits a
+deprecation warning during import. Scarf filters only that exact warning from
+AsyncSSH's DSA modules, using Cryptography's deprecation-warning category. The
+filter does not enable DSA keys or suppress other cryptography warnings.
+
+Keep the filter narrow if the dependency warning changes. Remove it once
+AsyncSSH no longer imports the deprecated DSA types, and update its focused
+tests at the same time. This is a maintenance detail, not a user-facing Scarf
+feature.

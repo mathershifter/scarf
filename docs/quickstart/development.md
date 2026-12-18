@@ -10,7 +10,7 @@ uv run ruff format --check .
 ```
 
 Mypy is not yet configured for this project; see the [quality
-exception](../quality-exceptions.md#mypy-type-checking-is-not-configured).
+exception](../quality-exceptions.md#mypy-diagnostics-and-project-configuration).
 
 The `scarf` executable comes from `scarf.cli:cli`. The main source areas are:
 

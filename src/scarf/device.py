@@ -9,9 +9,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-import asyncssh
-
+from scarf._warnings import ignore_asyncssh_import_warnings
 from scarf.result import Result
+
+with ignore_asyncssh_import_warnings():
+    import asyncssh
 
 BytesOrStr = bytes | str
 KnownHosts = str | bytes | Sequence[str] | Path | None

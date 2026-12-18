@@ -4,25 +4,27 @@
 
 - **Tool and check:** `pytest-cov` whole-project line coverage. The target is
   at least 90% total coverage.
-- **Measured baseline:** On branch `docs/general-pass`, the tester reports
-  61.18% total coverage with 20 tests passing. Per-file coverage was
-  `utils.py` 0% (no lines covered), `scanner.py` 51%, `device.py` 61%,
-  `application.py` 62%, `cli.py` 76%, `result.py` 73%, and `settings.py` 91%.
-- **Environment caveat:** The run used a Python 3.12 environment from the main
-  worktree with `PYTHONPATH=src` because `uv` could not fetch a dependency.
-  This is not a measurement from the docs worktree's locked environment and
-  may not be reproducible as-is.
-- **Scope:** `src/scarf/utils.py` is entirely uncovered. Coverage in
-  `scanner.py`, `device.py`, `application.py`, `cli.py`, and `result.py` is
-  below target. `settings.py` measured 91% in the reported run.
+- **Measured baseline:** After the merge on `docs/general-pass`, the tester
+  reports 61.79% total coverage with 21 tests passing. The 90% threshold failed
+  only because total coverage was below target.
+- **Environment caveat:** The run used the main worktree's Python 3.12.13
+  environment with `PYTHONPATH=src` because `uv` could not fetch a dependency.
+  It was not run in this worktree's locked environment and may not be
+  reproducible as-is.
+- **Scope:** The whole `src/scarf` package remains below the target. The prior
+  per-file report identified `src/scarf/utils.py` as uncovered and reported
+  below-target coverage in `scanner.py`, `device.py`, `application.py`,
+  `cli.py`, and `result.py`. Updated per-file percentages were not provided for
+  the post-merge run.
 - **Reason:** Existing tests leave substantial behavior in the listed modules
   untested. Dependency retrieval also prevented the tester from using the
   worktree's locked environment for this measurement.
 - **Risk:** Regressions in uncovered paths may not be caught, and the reported
   percentage is not yet confirmed under the project's reproducible environment.
-- **Compensating checks:** The reported run passed 20 tests. Continue running
-  the suite and reviewing changes to the affected modules, but these checks do
-  not replace missing coverage or confirm the measurement environment.
+- **Compensating checks:** The reported run passed 21 tests, and the coverage
+  gate failed only on the total percentage. Continue running the suite and
+  reviewing changes to the affected modules, but these checks do not replace
+  missing coverage or validate the locked environment.
 - **Owner and removal condition:** Scarf maintainers. Restore a reproducible
   `uv sync --locked` environment, add focused tests for `utils.py` and the
   under-covered paths, and rerun coverage. Remove this exception once the
@@ -39,7 +41,7 @@ uv run pytest --cov=scarf --cov-report=term-missing --cov-report=xml --cov-fail-
 - **Tool and check:** Mypy type checking for `src/scarf` and `tests`. There is
   no Mypy dependency or configuration in `pyproject.toml`.
 - **Measured baseline:** `uv run mypy .` falls through to globally installed
-  Mypy and reports 22 missing-import/type errors. Running Mypy with the project
+  Mypy and reports 24 missing-import/type errors. Running Mypy with the project
   interpreter using `mypy --python-executable .venv/bin/python src/scarf tests`
   reports five baseline diagnostics.
 - **Scope:** The five project diagnostics are an untyped `ntc_templates`
