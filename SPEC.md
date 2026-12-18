@@ -58,9 +58,9 @@ Global options go before the subcommand.
 running the scanner. The original `--target` string is used in output.
 `--scan` gives IP addresses or networks to the scanner. Explicit CLI values
 replace the environment target selection and select that mode. If neither is
-supplied, Scarf loads `SCARF_TARGETS` and `SCARF_SCAN` from the environment;
-both cannot contain values at once and produce a usage error. The options are
-mutually exclusive. `SCARF_BASE_DIR` is also accepted by `Settings`.
+supplied, Scarf loads `SCARF_TARGETS` and `SCARF_SCAN` from the environment. If
+both contain values, the CLI reports a usage error. The options are mutually
+exclusive. `SCARF_BASE_DIR` is also accepted by `Settings`.
 
 The lock and log directory options are retained in settings. Current CLI
 commands do not acquire device locks or write persistent application logs.
@@ -68,8 +68,8 @@ commands do not acquire device locks or write persistent application logs.
 ### `scarf info`
 
 Probes the target set once and prints each reachable endpoint and its SSH host
-key fingerprint. It does not authenticate or collect platform data.
-This command requires `--scan`.
+key fingerprint. It does not run commands or collect platform data. This
+command requires `--scan`.
 
 ### `scarf scan`
 
@@ -145,8 +145,9 @@ lookup.
 `--scan` accepts IPv4 or IPv6 addresses and CIDR networks. Scanner API callers
 may also pass hostnames; these resolve through the local resolver using IPv4
 results, and Scarf scans the first returned IPv4 address. `--target` accepts
-hostnames and host addresses and connects directly without scanner resolution.
-The literal `--target` value is retained in command output and results.
+hostnames and host addresses and connects directly without scanning. AsyncSSH
+resolves hostnames during connection. The literal `--target` value is retained
+in command output and results.
 
 The scanner converts each network to the addresses returned by Python's
 `ipaddress` `hosts()` semantics, then merges overlapping or adjacent address
@@ -160,12 +161,13 @@ unique addresses after deduplication. The default is 65,536; increase it with
 Each probe attempts an SSH connection to port 22 with a 10-second timeout.
 Probes run in batches of at most 100 endpoints. A timeout, network error, or
 SSH protocol error fails only that endpoint's probe. An SSH `PermissionDenied`
-response still means an SSH server is reachable; successful authentication is
-handled later when Scarf runs a command.
+response still means an SSH server is reachable. The probe is for reachability
+and key identification; command connections use the configured credentials.
 
 During SSH key exchange, the scanner records the server host-key fingerprint
 and accepts the key for discovery. A scanner-created `Device` receives that
-fingerprint and requires the same key before sending user authentication.
+fingerprint and requires the same key before sending user authentication when
+host-key checks are enabled.
 Directly constructed `Device` instances without an `identity` validate the key
 against AsyncSSH's configured known-hosts file and leave `Device.identity`
 unset. The fingerprint is used by the scanner to identify devices across watch
@@ -269,10 +271,14 @@ dependencies include `asyncssh`, Click, `ntc-templates`, `textfsm`, Rich, and
 Development commands from a worktree:
 
 ```sh
-uv sync
+uv sync --locked
 uv run ruff check .
+uv run ruff format --check .
 uv run pytest
 ```
+
+See the [development quickstart](docs/quickstart/development.md) and
+[contributing guide](docs/contributing.md) for more context.
 
 ## 10. Planned phase 2
 

@@ -1,0 +1,31 @@
+# Contributing
+
+Use Python 3.12 or newer and `uv`. Begin with the [development
+quickstart](quickstart/development.md), keep changes focused, and add or update
+tests for changed behavior. Update the README, SPEC, and relevant guides when
+user-facing behavior or the Python API changes.
+
+## Checks
+
+Run the project's current checks before sharing a change:
+
+```sh
+uv sync --locked
+uv run pytest
+uv run ruff check .
+uv run ruff format --check .
+```
+
+Do not silently ignore failing checks. If an existing project limitation
+prevents a required check from passing, document the exact scope, risk,
+compensating checks, owner, and removal condition in
+[quality exceptions](quality-exceptions.md).
+
+## Project map
+
+- CLI definitions: `src/scarf/cli.py`
+- Application orchestration: `src/scarf/application.py`
+- Discovery and watch tracking: `src/scarf/scanner.py`
+- SSH device operations: `src/scarf/device.py`
+- Results and parsing: `src/scarf/result.py`
+- Tests: `tests/`
