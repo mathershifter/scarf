@@ -1,0 +1,155 @@
+import pytest
+
+from scarf import application
+from scarf.result import Result
+from scarf.settings import Settings, TargetConfigurationError
+
+
+class FakeDevice:
+    def __init__(self, target: str, auth=None, known_hosts=()):
+        self.target = target
+        self.identity = None
+        self.auth = auth
+        self.known_hosts = known_hosts
+        self.commands = []
+
+    async def connect(self):
+        pass
+
+    async def close(self):
+        pass
+
+    async def run(self, command: str) -> Result:
+        self.commands.append(command)
+        return Result(
+            target=self.target,
+            identity=self.identity,
+            command=command,
+            exit_status=0,
+            stdout="version output\n",
+            stderr="",
+        )
+
+    async def stream(self, command: str):
+        self.commands.append(command)
+        yield "streamed output"
+
+
+def make_settings(*, targets, scan_targets):
+    return Settings(SCARF_TARGETS=targets, SCARF_SCAN=scan_targets)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["edge-sw.lab", "192.0.2.10"])
+async def test_run_uses_direct_device_and_preserves_target(monkeypatch, target):
+    created = []
+    printed = []
+
+    def make_device(*args, **kwargs):
+        device = FakeDevice(*args, **kwargs)
+        created.append(device)
+        return device
+
+    def unexpected_scanner(*args, **kwargs):
+        pytest.fail("direct --target should not construct a Scanner")
+
+    monkeypatch.setattr(application, "Device", make_device)
+    monkeypatch.setattr(application, "Scanner", unexpected_scanner)
+    monkeypatch.setattr(application.rich, "print", printed.append)
+
+    settings = make_settings(targets=[target], scan_targets=[])
+    await application.run_command(
+        settings,
+        ("show", "version"),
+        watch=False,
+        rate=10,
+        parse_output=False,
+        platform=None,
+        template_dir=None,
+    )
+
+    assert len(created) == 1
+    assert created[0].target == target
+    assert created[0].commands == ["show version"]
+    assert printed == [f"[dim]{target}[/dim] version output"]
+
+
+@pytest.mark.asyncio
+async def test_run_with_scan_targets_uses_scanner(monkeypatch):
+    scanned_targets = []
+    printed = []
+    device = FakeDevice("192.0.2.10")
+
+    class FakeScanner:
+        def __init__(self, targets, auth, **kwargs):
+            scanned_targets.extend(targets)
+
+        async def scan_once(self):
+            yield device
+
+    def unexpected_device(*args, **kwargs):
+        pytest.fail("--scan should obtain devices from Scanner")
+
+    monkeypatch.setattr(application, "Scanner", FakeScanner)
+    monkeypatch.setattr(application, "Device", unexpected_device)
+    monkeypatch.setattr(application.rich, "print", printed.append)
+
+    settings = make_settings(targets=[], scan_targets=["192.0.2.0/24"])
+    await application.run_command(
+        settings,
+        ("show", "version"),
+        watch=False,
+        rate=10,
+        parse_output=False,
+        platform=None,
+        template_dir=None,
+    )
+
+    assert scanned_targets == ["192.0.2.0/24"]
+    assert printed == ["[dim]192.0.2.10[/dim] version output"]
+
+
+@pytest.mark.asyncio
+async def test_stream_uses_direct_target_without_scanner(monkeypatch):
+    target = "edge-sw.lab"
+    created = []
+    printed = []
+
+    def make_device(*args, **kwargs):
+        device = FakeDevice(*args, **kwargs)
+        created.append(device)
+        return device
+
+    def unexpected_scanner(*args, **kwargs):
+        pytest.fail("direct --target should not construct a Scanner")
+
+    monkeypatch.setattr(application, "Device", make_device)
+    monkeypatch.setattr(application, "Scanner", unexpected_scanner)
+    monkeypatch.setattr(application.rich, "print", printed.append)
+
+    settings = make_settings(targets=[target], scan_targets=[])
+    await application.stream_command(
+        settings, ("show", "logging"), watch=False, rate=10
+    )
+
+    assert len(created) == 1
+    assert created[0].target == target
+    assert created[0].commands == ["show logging"]
+    assert printed == [f"[dim]{target}[/dim] streamed output"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("targets", "scan_targets", "message"),
+    [
+        ([], [], "Provide a --target host or a --scan range"),
+    ],
+)
+async def test_dispatch_rejects_missing_targets(targets, scan_targets, message):
+    async def body(device, prefix):
+        pass
+
+    settings = make_settings(targets=targets, scan_targets=scan_targets)
+
+    with pytest.raises(TargetConfigurationError, match=message):
+        await application._dispatch(settings, body)

@@ -44,17 +44,23 @@ Global options go before the subcommand.
 
 | Option | Environment variable | Default | Description |
 |---|---|---|---|
-| `-t`, `--target` | `SCARF_TARGETS` | empty | Hostname, IP address, or CIDR range; may be repeated |
+| `-t`, `--target` | `SCARF_TARGETS` | empty | Direct hostname or host address; may be repeated |
+| `-s`, `--scan` | `SCARF_SCAN` | empty | IP address or network to scan; may be repeated |
 | `-l`, `--username` | `SCARF_SSH_USERNAME` | `admin` | SSH username |
 | `-p`, `--password` | `SCARF_SSH_PASSWORD` | `password` | SSH password |
 | `--max-hosts` | `SCARF_MAX_HOSTS` | `65536` | Maximum unique addresses in the target set |
 | `--lock-dir` | `SCARF_LOCK_DIR` | `$TMPDIR/scarf_locks` | Per-device lock directory setting |
 | `--log-dir` | `SCARF_LOG_DIR` | current directory | Log directory setting |
-| `--no-host-key-check` | `SCARF_VERIFY_HOST_KEY` | enabled | Disable SSH host-key verification |
-| `--allow-ip-reuse` | `SCARF_ALLOW_IP_REUSE` | disabled | Use known hosts instead of the probe fingerprint when connecting |
+| `--host-key-check` / `--no-host-key-check` | `SCARF_VERIFY_HOST_KEY` | enabled | Enable or disable SSH host-key verification |
+| `--allow-ip-reuse` / `--no-allow-ip-reuse` | `SCARF_ALLOW_IP_REUSE` | disabled | Use known hosts instead of the probe fingerprint when connecting |
 
-If `--target` is omitted, `SCARF_TARGETS` is used. Explicit CLI targets replace
-the environment target list. `SCARF_BASE_DIR` is also accepted by `Settings`.
+`--target` connects directly to the supplied hostnames or addresses, without
+running the scanner. The original `--target` string is used in output.
+`--scan` gives IP addresses or networks to the scanner. Explicit CLI values
+replace the environment target selection and select that mode. If neither is
+supplied, Scarf loads `SCARF_TARGETS` and `SCARF_SCAN` from the environment;
+both cannot contain values at once and produce a usage error. The options are
+mutually exclusive. `SCARF_BASE_DIR` is also accepted by `Settings`.
 
 The lock and log directory options are retained in settings. Current CLI
 commands do not acquire device locks or write persistent application logs.
@@ -63,10 +69,13 @@ commands do not acquire device locks or write persistent application logs.
 
 Probes the target set once and prints each reachable endpoint and its SSH host
 key fingerprint. It does not authenticate or collect platform data.
+This command requires `--scan`.
 
 ### `scarf scan`
 
 Prints discovered endpoints and presence changes.
+
+This command requires `--scan`.
 
 - Default mode watches continuously.
 - `--once` probes the target set one time.
@@ -76,17 +85,19 @@ Prints discovered endpoints and presence changes.
 Examples:
 
 ```sh
-scarf --target 192.0.2.0/24 scan --once
-scarf --target 192.0.2.0/24 scan --watch --rate 2
+scarf --scan 192.0.2.0/24 scan --once
+scarf --scan 192.0.2.0/24 scan --watch --rate 2
 ```
 
 ### `scarf run <command...>`
 
-Connects to each discovered endpoint, runs the command to completion, then
-prints its captured stdout. By default it scans once. `--watch` keeps
-discovering devices and runs the command when a new endpoint identity appears.
-Command execution is concurrent with discovery, with eight command workers.
-Pending work is coalesced per IP address.
+With `--target`, connects directly to each supplied host and prints its
+captured stdout. The output target is the exact string supplied to `--target`.
+With `--scan`, it scans the supplied ranges once and runs the command on each
+discovered endpoint. `--watch` keeps scanning and runs the command when a new
+endpoint identity appears. Scanned command execution is concurrent with
+discovery, with eight command workers. Pending work is coalesced per IP address.
+`--watch` is only valid with `--scan`.
 
 `--parse --platform <name>` parses the captured output using the NTC TextFSM
 template matching that platform and command. Parsing is intended for finite
@@ -102,23 +113,27 @@ reports a parse error for that device and continues processing other devices.
 Examples:
 
 ```sh
-scarf --target 192.0.2.0/24 run show version
-scarf --target 192.0.2.0/24 run --watch show version
-scarf --target 192.0.2.0/24 run --parse --platform arista_eos show version
+scarf --target switch-a.example.com run show version
+scarf --scan 192.0.2.0/24 run show version
+scarf --scan 192.0.2.0/24 run --watch show version
+scarf --target 192.0.2.10 run --parse --platform arista_eos show version
 ```
 
 ### `scarf stream <command...>`
 
-Connects to each discovered endpoint and prints command output lines as they
-arrive. By default it scans once. `--watch` keeps discovering devices and
-starts the command when a new endpoint identity appears. It uses the same
-concurrent discovery and per-IP pending-work behavior as `run`.
+With `--target`, connects directly to each supplied host and prints command
+output lines as they arrive, using the supplied target string in output. With
+`--scan`, scans the supplied ranges once and streams from each discovered
+endpoint. `--watch` keeps scanning and starts the command when a new endpoint
+identity appears. It uses the same concurrent discovery and per-IP
+pending-work behavior as `run`. `--watch` is only valid with `--scan`.
 
 Examples:
 
 ```sh
-scarf --target 192.0.2.0/24 stream show logging
-scarf --target 192.0.2.0/24 stream --watch show logging
+scarf --target switch-a.example.com stream show logging
+scarf --scan 192.0.2.0/24 stream show logging
+scarf --scan 192.0.2.0/24 stream --watch show logging
 ```
 
 Both commands join their arguments with spaces before sending them to the
@@ -127,10 +142,11 @@ lookup.
 
 ## 4. Target expansion and host limits
 
-Targets may be IPv4 or IPv6 addresses, IPv4 or IPv6 CIDR networks, or
-hostnames. Hostnames are resolved through the local resolver using IPv4
-results, and Scarf scans the first returned IPv4 address. Direct IPv6 addresses
-and CIDR ranges are supported.
+`--scan` accepts IPv4 or IPv6 addresses and CIDR networks. Scanner API callers
+may also pass hostnames; these resolve through the local resolver using IPv4
+results, and Scarf scans the first returned IPv4 address. `--target` accepts
+hostnames and host addresses and connects directly without scanner resolution.
+The literal `--target` value is retained in command output and results.
 
 The scanner converts each network to the addresses returned by Python's
 `ipaddress` `hosts()` semantics, then merges overlapping or adjacent address

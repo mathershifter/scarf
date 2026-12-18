@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from pathlib import Path
 
 import asyncssh
@@ -19,12 +19,18 @@ class CommandUsageError(ValueError):
 
 def _scanner(settings: Settings) -> Scanner:
     return Scanner(
-        settings.targets,
+        settings.scan_targets,
         auth=settings.auth,
         max_hosts=settings.max_hosts,
         known_hosts=() if settings.verify_host_key else None,
         allow_ip_reuse=settings.allow_ip_reuse,
     )
+
+
+async def _direct_devices(settings: Settings) -> AsyncIterator[Device]:
+    known_hosts = () if settings.verify_host_key else None
+    for target in settings.targets:
+        yield Device(target, auth=settings.auth, known_hosts=known_hosts)
 
 
 async def _dispatch(
@@ -34,8 +40,12 @@ async def _dispatch(
     watch: bool = False,
     rate: float = 10,
 ) -> int:
-    scanner = _scanner(settings)
-    devices = scanner.scan(rate=rate) if watch else scanner.scan_once()
+    mode = settings.validate_target_mode(watch=watch)
+    if mode == "target":
+        devices = _direct_devices(settings)
+    else:
+        scanner = _scanner(settings)
+        devices = scanner.scan(rate=rate) if watch else scanner.scan_once()
     pending: dict[str, Device] = {}
     active: dict[str, tuple[str | None, asyncio.Task[None]]] = {}
     condition = asyncio.Condition()
@@ -127,11 +137,13 @@ async def _dispatch(
 
 
 async def show_info(settings: Settings) -> None:
+    settings.validate_target_mode(scan_only=True)
     async for device in _scanner(settings).scan_once():
         rich.print(f"{device.target}\t{device.identity or 'unknown fingerprint'}")
 
 
 async def scan_targets(settings: Settings, *, rate: float, watch: bool) -> None:
+    settings.validate_target_mode(scan_only=True)
     scanner = _scanner(settings)
     devices = scanner.scan(rate=rate) if watch else scanner.scan_once()
     async for device in devices:

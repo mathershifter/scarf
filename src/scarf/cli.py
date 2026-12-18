@@ -3,6 +3,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 import click
+from pydantic import ValidationError
 
 from scarf.application import (
     CommandUsageError,
@@ -11,9 +12,7 @@ from scarf.application import (
     show_info,
     stream_command,
 )
-from scarf.settings import Settings, configure_settings
-
-defaults = Settings()
+from scarf.settings import TargetConfigurationError, configure_settings
 
 
 @click.group()
@@ -23,45 +22,51 @@ defaults = Settings()
     "--target",
     multiple=True,
     default=(),
-    help="Hostname, IP address or IP network to scan (may be repeated)",
+    help="Connect directly to this hostname or host address (may be repeated)",
 )
-@click.option("--username", "-l", default=defaults.username, show_default=True, help="SSH username")
-@click.option("--password", "-p", default=defaults.password, show_default=False, help="SSH password")
+@click.option(
+    "-s",
+    "--scan",
+    "scan_targets",
+    multiple=True,
+    default=(),
+    help="Scan this IP address or network for SSH devices (may be repeated)",
+)
+@click.option("--username", "-l", default=None, help="SSH username")
+@click.option("--password", "-p", default=None, show_default=False, help="SSH password")
 @click.option(
     "--max-hosts",
     type=click.IntRange(min=1),
-    default=defaults.max_hosts,
-    show_default=True,
+    default=None,
     help="Maximum number of IP addresses to probe per target set",
 )
 @click.option(
     "--lock-dir",
     type=click.Path(file_okay=False, dir_okay=True, writable=True, path_type=Path),
-    default=defaults.lock_dir,
-    show_default=True,
+    default=None,
     help="Directory to store per-device lock files",
 )
 @click.option(
     "--log-dir",
     type=click.Path(file_okay=False, dir_okay=True, writable=True, path_type=Path),
-    default=defaults.log_dir,
-    show_default=True,
+    default=None,
     help="Directory to store log files",
 )
 @click.option(
     "--host-key-check/--no-host-key-check",
-    default=defaults.verify_host_key,
+    default=None,
     help="Enable or disable SSH host key verification",
 )
 @click.option(
     "--allow-ip-reuse/--no-allow-ip-reuse",
-    default=defaults.allow_ip_reuse,
+    default=None,
     help="Use known_hosts instead of the discovered key when connecting",
 )
 @click.pass_context
 def cli(
     ctx,
     target,
+    scan_targets,
     username,
     password,
     max_hosts,
@@ -70,22 +75,30 @@ def cli(
     host_key_check,
     allow_ip_reuse,
 ) -> None:
-    ctx.obj = configure_settings(
-        targets=target,
-        username=username,
-        password=password,
-        max_hosts=max_hosts,
-        log_dir=log_dir,
-        lock_dir=lock_dir,
-        verify_host_key=host_key_check,
-        allow_ip_reuse=allow_ip_reuse,
-    )
+    try:
+        ctx.obj = configure_settings(
+            targets=target,
+            scan_targets=scan_targets,
+            username=username,
+            password=password,
+            max_hosts=max_hosts,
+            log_dir=log_dir,
+            lock_dir=lock_dir,
+            verify_host_key=host_key_check,
+            allow_ip_reuse=allow_ip_reuse,
+        )
+    except ValidationError as exc:
+        detail = exc.errors()[0].get("ctx", {}).get("error")
+        message = str(detail) if detail is not None else str(exc)
+        raise click.UsageError(message) from exc
 
 
 def _invoke(action) -> None:
     try:
         asyncio.run(action)
     except CommandUsageError as exc:
+        raise click.UsageError(str(exc)) from exc
+    except TargetConfigurationError as exc:
         raise click.UsageError(str(exc)) from exc
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
@@ -157,7 +170,7 @@ def scan(ctx, rate, watch) -> None:
 )
 @click.pass_context
 def run(ctx, command, watch, parse_output, platform, template_dir, rate) -> None:
-    """Run a command to completion on each discovered endpoint."""
+    """Run a command to completion on each target."""
     _invoke(
         run_command(
             ctx.obj,
@@ -186,7 +199,7 @@ def run(ctx, command, watch, parse_output, platform, template_dir, rate) -> None
 )
 @click.pass_context
 def stream(ctx, command, watch, rate) -> None:
-    """Stream command output as it arrives from each discovered endpoint."""
+    """Stream command output as it arrives from each target."""
     _invoke(stream_command(ctx.obj, command, watch=watch, rate=rate))
 
 
