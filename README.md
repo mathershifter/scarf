@@ -1,35 +1,46 @@
 # Scarf
 
-Scarf finds SSH servers on lab subnets, tracks devices by SSH host-key
-fingerprint, and runs arbitrary commands on devices it can authenticate to.
+Scarf scans lab subnets for SSH servers or connects directly to a supplied host,
+tracks scanned devices by SSH host-key fingerprint, and runs arbitrary commands.
 Requires Python 3.12 or newer; install dependencies with `uv sync`.
 
 ```sh
 # Probe the range once
-scarf --target 192.0.2.0/24 scan --once
+scarf --scan 192.0.2.0/24 scan --once
 
 # Watch for new or lost devices
-scarf --target 192.0.2.0/24 scan --watch --rate 2
+scarf --scan 192.0.2.0/24 scan --watch --rate 2
 
-# Run a command once on each discovered device
-scarf --target 192.0.2.0/24 run show version
+# Connect directly to a host without scanning
+scarf --target switch-a.example.com run show version
 
 # Stream output as it arrives
-scarf --target 192.0.2.0/24 stream show logging
+scarf --target 192.0.2.10 stream show logging
 
 # Keep watching and run the command on newly discovered devices
-scarf --target 192.0.2.0/24 run --watch show version
+scarf --scan 192.0.2.0/24 run --watch show version
 
 # Keep watching and stream from newly discovered devices
-scarf --target 192.0.2.0/24 stream --watch show logging
+scarf --scan 192.0.2.0/24 stream --watch show logging
 ```
 
 `run` waits for each command to finish and prints its captured output. Add
 `--parse --platform` to parse it with a matching NTC TextFSM template:
 
 ```sh
-scarf --target 192.0.2.0/24 run --parse --platform arista_eos show version
+scarf --target 192.0.2.10 run --parse --platform arista_eos show version
 ```
+
+Use `--target` for one or more hostnames or host addresses. Scarf connects
+directly without scanning, and output keeps each value exactly as supplied.
+Use `--scan` for IP addresses or networks that Scarf should probe. The
+`scan` and `info` subcommands require `--scan`; `--watch` is available only
+with `--scan`. Choose one of `--target` or `--scan` per invocation.
+
+If neither option is given, Scarf loads `SCARF_TARGETS` and `SCARF_SCAN` from
+the environment. Set only one; if both contain values, Scarf reports a usage
+error. Supplying one CLI option selects that mode and overrides the environment
+target selection.
 
 `stream` prints output lines as they arrive, which suits long-running commands
 such as watching logs. `--parse` is available with `run` only and is intended
@@ -39,20 +50,31 @@ Use `--template-dir` to supply a custom directory containing TextFSM templates
 and an NTC-compatible `index`. Scarf requires an explicit platform and does not
 infer one from the SSH fingerprint.
 
-Global options include `--target` (repeatable), `--username`, `--password`,
-`--max-hosts` (default `65536`), `--no-host-key-check`, and
-`--allow-ip-reuse`. By default, direct `Device` connections check AsyncSSH's
-configured known-hosts file. The CLI uses each scanner-discovered fingerprint
-for the connection check. `--no-host-key-check` disables that check;
+Global options include `--target` and `--scan` (both repeatable), `--username`,
+`--password`, `--max-hosts` (default `65536`), `--lock-dir`, and `--log-dir`,
+`--host-key-check/--no-host-key-check` (enabled by default), and
+`--allow-ip-reuse/--no-allow-ip-reuse` (disabled by default). Direct `Device`
+connections check AsyncSSH's configured known-hosts file by default. The CLI
+uses each scanner-discovered fingerprint for the connection check.
+`--no-host-key-check` disables host-key validation;
 `--allow-ip-reuse` checks against known hosts instead of pinning the key found
-during the probe. Settings can also be provided with `SCARF_TARGETS`,
-`SCARF_SSH_USERNAME`, `SCARF_SSH_PASSWORD`, `SCARF_MAX_HOSTS`,
-`SCARF_VERIFY_HOST_KEY`, and `SCARF_ALLOW_IP_REUSE`.
+during the probe. Settings can also be provided with `SCARF_TARGETS` for direct
+hosts, `SCARF_SCAN` for scan ranges, `SCARF_SSH_USERNAME`,
+`SCARF_SSH_PASSWORD`, `SCARF_MAX_HOSTS`, `SCARF_VERIFY_HOST_KEY`, and
+`SCARF_ALLOW_IP_REUSE`. `SCARF_BASE_DIR`, `SCARF_LOG_DIR`, and `SCARF_LOCK_DIR`
+are also accepted by `Settings`.
 
-`SCARF_TARGETS` is a JSON list:
+`SCARF_TARGETS` is a JSON list of direct hosts:
 
 ```sh
-export SCARF_TARGETS='["192.0.2.0/24", "192.0.2.10"]'
+export SCARF_TARGETS='["switch-a.example.com", "192.0.2.10"]'
+scarf run show version
+```
+
+`SCARF_SCAN` is a JSON list:
+
+```sh
+export SCARF_SCAN='["192.0.2.0/24", "198.51.100.0/24"]'
 scarf scan --once
 ```
 
