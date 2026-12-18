@@ -638,6 +638,7 @@ source = { editable = "." }
 dependencies = [
     { name = "asyncssh" },
     { name = "click" },
+    { name = "cryptography" },
     { name = "filelock" },
     { name = "ntc-templates" },
     { name = "pydantic" },
@@ -664,6 +665,7 @@ dev = [
 requires-dist = [
     { name = "asyncssh", specifier = ">=2.23.1" },
     { name = "click", specifier = ">=8.4.1" },
+    { name = "cryptography", specifier = ">=51.0.1" },
     { name = "filelock", specifier = ">=3.29.4" },
     { name = "ntc-templates", specifier = ">=9.4.1" },
     { name = "pydantic", specifier = ">=2.13.4" },
