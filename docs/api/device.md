@@ -60,14 +60,15 @@ instead, allowing a different trusted device to appear at a reused address.
 identity, command, exit status, stdout, and stderr. The result exposes
 `to_json`. Call `result.parse(platform=...)` to return a `ParsedResult` with
 TextFSM records; use `to_parsed_dict` or `to_parsed_json` for parsed output.
-Pass `template_dir=Path(...)` to parse with a custom NTC template directory.
+Pass `template_dir=Path(...)` or a sequence of paths to search custom NTC
+template directories.
 
-A custom template directory has a top-level `index` file. Its header must be
-`Template, Hostname, Platform, Command`, and each row names the corresponding
-template file, hostname pattern, platform, and command. For example:
+Each custom directory must have a top-level `index` with the NTC header
+`Template, Hostname, Platform, Command`. The `Template` field names a template
+file in that directory. For example:
 
 ```text
-templates/
+templates/site/
 ├── index
 └── arista_eos_show_version.textfsm
 ```
@@ -77,16 +78,17 @@ Template, Hostname, Platform, Command
 arista_eos_show_version.textfsm, .*, arista_eos, show version
 ```
 
-The `Template` value must refer to a template file in that directory. When
-`template_dir` is supplied, NTC uses that directory's index by itself; it does
-not merge with or fall back to the bundled templates. For example:
+Custom directories are searched in the order supplied. If an index has no row
+for the requested platform and command, lookup continues to the next directory
+and then to the bundled NTC templates. Errors loading an index or parsing a
+matched template propagate; they do not trigger fallback. For example:
 
 ```python
 from pathlib import Path
 
 parsed = result.parse(
     platform="arista_eos",
-    template_dir=Path("templates"),
+    template_dir=[Path("templates/site"), Path("templates/team")],
 )
 ```
 

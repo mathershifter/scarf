@@ -63,13 +63,13 @@ Other configuration includes `SCARF_SSH_USERNAME`, `SCARF_SSH_PASSWORD`,
 scarf --target switch-a.example.com run --parse --platform arista_eos show version
 ```
 
-Use `--template-dir` with `--parse` to select a custom TextFSM template
-directory. It must contain a top-level `index` with the NTC header
-`Template, Hostname, Platform, Command`, and the `Template` column names files
-in that directory. For example:
+Use `--template-dir` with `--parse` to add custom TextFSM template
+directories. Each directory needs a top-level `index` with the NTC header
+`Template, Hostname, Platform, Command`; each `Template` value names a file in
+that directory. For example:
 
 ```text
-templates/
+site-templates/
 ├── index
 └── arista_eos_show_version.textfsm
 ```
@@ -81,14 +81,15 @@ Template, Hostname, Platform, Command
 arista_eos_show_version.textfsm, .*, arista_eos, show version
 ```
 
-Pass the directory on the command line:
+Repeat `--template-dir` to search multiple directories. Scarf checks them in
+the order supplied, then checks the bundled NTC templates. It advances to the
+next index only when the current index has no matching platform and command;
+index or matched-template errors do not fall through to another directory.
 
 ```sh
 scarf --target switch-a.example.com run --parse \
-  --platform arista_eos --template-dir ./templates \
+  --platform arista_eos \
+  --template-dir ./site-templates \
+  --template-dir ./team-templates \
   show version
 ```
-
-With `--template-dir`, NTC uses the custom index by itself; it does not merge
-with or fall back to bundled templates. Include every template you want to use
-in the custom index.

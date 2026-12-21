@@ -151,6 +151,7 @@ def scan(ctx, rate, watch) -> None:
 )
 @click.option(
     "--template-dir",
+    multiple=True,
     type=click.Path(
         file_okay=False,
         dir_okay=True,
@@ -158,7 +159,10 @@ def scan(ctx, rate, watch) -> None:
         readable=True,
         path_type=Path,
     ),
-    help="Custom TextFSM template directory containing an NTC-compatible index",
+    help=(
+        "Custom TextFSM template directory with an NTC index; may be repeated "
+        "in lookup order before bundled templates"
+    ),
 )
 @click.option(
     "-r",
