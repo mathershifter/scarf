@@ -4,30 +4,28 @@
 
 - **Tool and check:** `pytest-cov` whole-project line coverage. The target is
   at least 90% total coverage.
-- **Measured baseline:** After the merge on `docs/general-pass`, the tester
-  reports 61.79% total coverage with 21 tests passing. The 90% threshold failed
-  only because total coverage was below target.
-- **Environment caveat:** The run used the main worktree's Python 3.12.13
-  environment with `PYTHONPATH=src` because `uv` could not fetch a dependency.
-  It was not run in this worktree's locked environment and may not be
-  reproducible as-is.
-- **Scope:** The whole `src/scarf` package remains below the target. The prior
-  per-file report identified `src/scarf/utils.py` as uncovered and reported
-  below-target coverage in `scanner.py`, `device.py`, `application.py`,
-  `cli.py`, and `result.py`. Updated per-file percentages were not provided for
-  the post-merge run.
+- **Measured baseline:** The latest full-suite run passed 45 tests and reports
+  67.43% package coverage, below the 90% threshold.
+- **Environment:** The tester used this worktree's `uv` environment with
+  `UV_CACHE_DIR=/private/tmp/scarf-scp-uv-cache`.
+- **Scope:** The latest report shows `src/scarf/split.py` at 100% coverage and
+  `src/scarf/device.py` at 71% (238 statements, 70 missed). The prior
+  uncovered-line report identified
+  `application.py`, `cli.py`, `device.py`, `result.py`, `scanner.py`,
+  `settings.py`, and `utils.py`; no newer line list is available.
 - **Reason:** Existing tests leave substantial behavior in the listed modules
-  untested. Dependency retrieval also prevented the tester from using the
-  worktree's locked environment for this measurement.
+  untested.
 - **Risk:** Regressions in uncovered paths may not be caught, and the reported
-  percentage is not yet confirmed under the project's reproducible environment.
-- **Compensating checks:** The reported run passed 21 tests, and the coverage
-  gate failed only on the total percentage. Continue running the suite and
-  reviewing changes to the affected modules, but these checks do not replace
-  missing coverage or validate the locked environment.
-- **Owner and removal condition:** Scarf maintainers. Restore a reproducible
-  `uv sync --locked` environment, add focused tests for `utils.py` and the
-  under-covered paths, and rerun coverage. Remove this exception once the
+  percentage remains below the project's target.
+- **Compensating checks:** The latest full-suite run passed 45 tests; focused
+  `SplitQueue` tests also pass with 100% file coverage. Add focused tests for
+  uncovered paths in `application.py`, `cli.py`, `device.py`, `result.py`,
+  `scanner.py`, `settings.py`, and `utils.py`, then rerun the full coverage
+  command in the worktree `uv` environment.
+- **Owner and removal condition:** Scarf maintainers. Add focused tests for
+  uncovered behavior in `application.py`, `cli.py`, `device.py`, `result.py`,
+  `scanner.py`, `settings.py`, and `utils.py`; use each coverage report to target
+  remaining uncovered lines and rerun the suite. Remove this exception once
   whole-project line coverage is at least 90% in the locked environment.
 
 Use this command to verify removal of the exception:
@@ -41,10 +39,13 @@ uv run pytest --cov=scarf --cov-report=term-missing --cov-report=xml --cov-fail-
 - **Tool and check:** Mypy type checking for `src/scarf` and `tests`. There is
   no Mypy dependency or configuration in `pyproject.toml`.
 - **Measured baseline:** `uv run mypy .` falls through to globally installed
-  Mypy and reports 24 missing-import/type errors. Running Mypy with the project
-  interpreter using `mypy --python-executable .venv/bin/python src/scarf tests`
-  reports five baseline diagnostics.
-- **Scope:** The five project diagnostics are an untyped `ntc_templates`
+  Mypy and currently reports 26 errors. The review found no errors in
+  `src/scarf/split.py`; it noted a `str-bytes-safe` diagnostic at
+  `src/scarf/device.py:381`, along with missing dependency/stub and existing
+  project errors. A prior run with the project interpreter using
+  `mypy --python-executable .venv/bin/python src/scarf tests` reported five
+  baseline diagnostics and has not been rerun on this diff.
+- **Scope:** The prior five project diagnostics were an untyped `ntc_templates`
   import at `src/scarf/result.py:4`, three bytes-interpolation diagnostics in
   `src/scarf/device.py` and `src/scarf/application.py`, and an untyped fixture
   in `tests/test_application_targets.py`.
@@ -52,30 +53,31 @@ uv run pytest --cov=scarf --cov-report=term-missing --cov-report=xml --cov-fail-
   checked-path configuration, so `uv run` does not select the project
   interpreter for Mypy.
 - **Risk:** Type errors can go undetected, while the global Mypy invocation
-  produces dependency errors unrelated to a reproducible project check.
+  mixes project diagnostics with environment and dependency errors.
 - **Compensating checks:** Pytest and Ruff checks provide no equivalent static
   type check; no clean project Mypy run is available.
 - **Owner and removal condition:** Scarf maintainers. Add Mypy as a development
   dependency, configure `[tool.mypy]` in `pyproject.toml` to check `src/scarf`
-  and `tests`, and resolve the five project diagnostics without broad ignores.
-  Remove this exception when `uv run mypy src/scarf tests` uses the project
-  environment and completes without errors.
+  and `tests`, and resolve the baseline and current project diagnostics without
+  broad ignores. Remove this exception when `uv run mypy src/scarf tests` uses
+  the project environment and completes without errors.
 
-## Ruff import-order and formatting failures
+## Ruff formatting failures
 
-- **Tool and check:** `ruff check .` and `ruff format --check .`.
-- **Measured baseline:** The reviewer reports an `I001` import-order finding at
-  `src/scarf/scanner.py:17`. The format check fails for
+- **Tool and check:** `uv run ruff check .` and `uv run ruff format --check .`.
+- **Measured baseline:** `uv run ruff check .` passes. The format check fails for
   `src/scarf/application.py`, `src/scarf/cli.py`, `src/scarf/device.py`,
   `src/scarf/settings.py`, and `src/scarf/utils.py`.
-- **Scope:** Import ordering in `scanner.py` and formatting in the five listed
-  source files.
-- **Reason:** The existing import-order and formatting findings have not been
-  cleaned up.
-- **Risk:** Ruff's lint and format checks do not pass, making style regressions
-  in those paths harder to spot.
+- The changed sections in `src/scarf/device.py` and all of
+  `src/scarf/split.py` and `tests/test_split.py` are formatted. The remaining
+  `device.py` format findings are in existing baseline sections.
+- **Scope:** Formatting in the five listed source files.
+- **Reason:** Existing formatting findings remain in those source files.
+- **Risk:** The format check does not pass, making style regressions in those
+  paths harder to spot.
 - **Compensating checks:** Continue running the pytest suite and reviewing
-  changes to the affected paths. These do not replace clean Ruff results.
-- **Owner and removal condition:** Scarf maintainers. Fix the `I001` finding,
-  format the listed source files, then rerun both Ruff checks. Remove this
-  exception when `uv run ruff check .` and `uv run ruff format --check .` pass.
+  changes to the affected paths; `src/scarf/split.py` and
+  `tests/test_split.py` pass the format check.
+- **Owner and removal condition:** Scarf maintainers. Format the five listed
+  source files, then rerun `uv run ruff format --check .`. Remove this exception
+  when both Ruff checks pass.

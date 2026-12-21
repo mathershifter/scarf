@@ -15,11 +15,11 @@ from ipaddress import (
 import asyncssh
 
 from scarf.device import (
+    _EMPTY_KNOWN_HOSTS,
     AuthHandler,
     Device,
     HostKeyClient,
     KnownHosts,
-    _EMPTY_KNOWN_HOSTS,
 )
 
 AnyIPNetwork = IPv4Network | IPv6Network
