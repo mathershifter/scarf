@@ -104,6 +104,10 @@ template matching that platform and command. Parsing is intended for finite
 output commands. The `--platform` value is required with `--parse` and must
 match an entry in the selected NTC template index. `--template-dir` may point
 to a custom directory containing templates and an NTC-compatible `index` file.
+That directory must have a top-level `index` whose header is
+`Template, Hostname, Platform, Command`; each `Template` entry names a file in
+the directory. When supplied, NTC uses the custom index without merging or
+falling back to bundled templates.
 `--platform` and `--template-dir` are only accepted with `--parse`.
 
 Parsed output is JSON containing the target, SSH fingerprint, platform,
@@ -266,10 +270,13 @@ shape. The CLI uses the same model for `run --parse` output.
 For a directly constructed `Device` without an `identity`, the result's
 `identity` field is `None`.
 
-`ntc-templates` supplies its template index and bundled templates; custom
-directories must provide an NTC-compatible index. Template availability is
-determined by the installed index. For a platform or command without a bundled
-template, supply a custom template directory.
+`ntc-templates` supplies its template index and bundled templates when no
+custom directory is provided. A custom directory must contain a top-level
+`index` with the NTC header `Template, Hostname, Platform, Command`; each row
+references a template file in that directory. When a custom directory is
+provided, its index is used by itself: templates are not merged with or
+resolved through the bundled index. Include every template needed for parsing
+in the custom index.
 
 The parser is opt-in and does not affect raw command execution. Scarf does not
 infer an operating system from the SSH key or run platform-specific detection
