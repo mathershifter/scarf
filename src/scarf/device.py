@@ -6,17 +6,21 @@ import shlex
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import asdict, dataclass
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any
 
 from scarf._warnings import ignore_asyncssh_import_warnings
 from scarf.result import Result
+from scarf.split import QueueClosed, SplitQueue
 
 with ignore_asyncssh_import_warnings():
     import asyncssh
 
 BytesOrStr = bytes | str
 KnownHosts = str | bytes | Sequence[str] | Path | None
+
+type SCPPath = str | bytes | PurePath
+
 # AsyncSSH treats an empty list as a request for its default known_hosts file.
 _EMPTY_KNOWN_HOSTS = b"\n"
 
@@ -55,6 +59,10 @@ class RunError(DeviceError):
     pass
 
 
+class CopyError(DeviceError):
+    pass
+
+
 class AuthMethod(enum.StrEnum):
     PASSWORD = "password"
     PUBLICKEY = "publickey"
@@ -84,6 +92,22 @@ class PublicKeyHandler(AuthHandler):
     username: str
     client_keys: list[str]
     passphrase: str | None = None
+
+
+@dataclass(frozen=True)
+class CopyProgress:
+    src: SCPPath
+    dest: SCPPath
+    copied: int
+    total: int
+
+
+@dataclass(frozen=True)
+class CopyFailure:
+    error: Exception
+
+
+type CopyEvent = CopyProgress | CopyFailure
 
 
 class DeviceLocked(Exception):
@@ -235,6 +259,89 @@ class Device:
             yield
         finally:
             self._context = _saved_context
+
+    async def copy_quiet(
+        self,
+        src: SCPPath | Sequence[SCPPath],
+        dest: SCPPath,
+        preserve: bool = False,
+        recurse: bool = False,
+        check_names: bool = True,
+    ) -> tuple[CopyProgress | None, list[CopyFailure]]:
+        progress: CopyProgress | None = None
+        failures: list[CopyFailure] = []
+
+        try:
+            async for event in self.copy(
+                src,
+                dest,
+                preserve=preserve,
+                recurse=recurse,
+                check_names=check_names,
+            ):
+                if isinstance(event, CopyProgress):
+                    progress = event
+                elif isinstance(event, CopyFailure):
+                    failures.append(event)
+        except CopyError as exc:
+            failures.append(CopyFailure(exc))
+
+        return progress, failures
+
+    async def copy(
+        self,
+        src: SCPPath | Sequence[SCPPath],
+        dest: SCPPath,
+        preserve: bool = False,
+        recurse: bool = False,
+        check_names: bool = True,
+    ) -> AsyncIterator[CopyEvent]:
+        assert self._conn is not None, "not connected"
+
+        events: SplitQueue[CopyEvent] = SplitQueue(maxsize=1)
+        transfer_error: Exception | None = None
+
+        def on_progress(src, dest, copied, total) -> None:
+            events.put_nowait(CopyProgress(src, dest, copied, total), rank=1)
+
+        def on_error(exc: Exception) -> None:
+            events.put_nowait(CopyFailure(exc), rank=0)
+
+        async def transfer() -> None:
+            nonlocal transfer_error
+            try:
+                await asyncssh.scp(
+                    src,
+                    (self._conn, dest),
+                    preserve=preserve,
+                    recurse=recurse,
+                    check_names=check_names,
+                    progress_handler=on_progress,
+                    error_handler=on_error,
+                )
+            except (OSError, asyncssh.Error) as exc:
+                transfer_error = exc
+            finally:
+                events.close()
+
+        transfer_task = asyncio.create_task(transfer())
+
+        try:
+            while True:
+                try:
+                    event = await events.get()
+                except QueueClosed:
+                    break
+                yield event
+
+            await transfer_task
+            if transfer_error is not None:
+                raise CopyError(transfer_error) from transfer_error
+        finally:
+            if not transfer_task.done():
+                transfer_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await transfer_task
 
     async def run(self, cmd: str) -> Result:
         """Run *cmd* and return its status, output, and device metadata."""

@@ -224,10 +224,24 @@ finish; watch mode keeps probing while commands run.
   command exit status.
 - `run(command)` returns a `Result` with target, identity, command,
   exit status, stdout, and stderr.
+- `copy(src, dest, ...)` copies one or more local paths to the connected device
+  with SCP. Progress snapshots are coalesced, so intermediate `CopyProgress`
+  events may be skipped. Per-file `CopyFailure` events are retained in FIFO
+  order and can replace pending progress; transfer-level errors raise
+  `CopyError`.
+- `copy_quiet(src, dest, ...)` consumes those events and returns
+  `(CopyProgress | None, list[CopyFailure])`: the latest delivered progress
+  snapshot and per-file failures. A transfer-level `CopyError` is added to the
+  failures list as `CopyFailure(error=...)`.
 - `send_command()` returns stdout and raises `RunError` on non-zero status.
 - `close()` closes the SSH connection; async context-manager use also closes it.
 - `context()` and `_prefixed()` can prefix commands with a remote working
   directory.
+
+The copy event classes and `CopyError` are defined in `src/scarf/device.py`.
+`Device.copy()` accepts AsyncSSH's `preserve`, `recurse`, and `check_names`
+options. See the [Device API reference](docs/api/device.md#copy-files-with-scp)
+for an example.
 
 `Device` is exported from `scarf`, so callers can use
 `from scarf import Device`. `auth` may be omitted to use AsyncSSH's default

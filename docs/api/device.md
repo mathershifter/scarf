@@ -64,3 +64,67 @@ TextFSM records; use `to_parsed_dict` or `to_parsed_json` for parsed output.
 `Device.stream(command)` is an async iterator of output lines and raises
 `StreamError` if the command exits non-zero. `send_command()` is a convenience
 that returns stdout and raises `RunError` on non-zero status.
+
+## Copy files with SCP
+
+`Device.copy(src, dest, ...)` copies one local path or a sequence of local
+paths to a path on the connected device. It is an async iterator. Each
+`CopyProgress` event reports the source, destination, bytes copied, and total
+bytes for a file. Progress events are snapshots: pending updates are
+coalesced, so intermediate progress events may be skipped. `CopyFailure`
+events report per-file errors through their `error` attribute. Failure events
+are never discarded and are delivered in FIFO order; a failure can discard
+pending progress. Transfer `OSError` and AsyncSSH errors are wrapped in
+`CopyError`.
+
+The optional `preserve`, `recurse`, and `check_names` arguments are passed to
+AsyncSSH's SCP operation. Use `recurse=True` to copy directories. These event
+classes and `CopyError` are available from `scarf.device`.
+
+`Device.copy_quiet(src, dest, ...)` consumes the same events and returns a
+`(progress, failures)` tuple. `progress` is the last `CopyProgress` event
+received, or `None`; because progress is coalesced, it may not represent every
+update. `failures` is a list of `CopyFailure` objects for per-file errors. If
+the transfer raises `CopyError`, `copy_quiet()` catches it and adds it to the
+list as `CopyFailure(error=...)`, so inspect the list instead of catching
+`CopyError` around this method.
+
+```python
+import asyncio
+
+from scarf import Device
+
+
+async def copy_with_summary():
+    async with Device("switch-a.example.com", auth=("admin", "secret")) as device:
+        progress, failures = await device.copy_quiet("config.txt", "/tmp/config.txt")
+        if progress is not None:
+            print(f"Copied {progress.copied}/{progress.total} bytes")
+        for failure in failures:
+            print(f"Copy failed: {failure.error}")
+
+
+asyncio.run(copy_with_summary())
+```
+
+```python
+import asyncio
+
+from scarf import Device
+from scarf.device import CopyError, CopyFailure, CopyProgress
+
+
+async def copy_config():
+    async with Device("switch-a.example.com", auth=("admin", "secret")) as device:
+        try:
+            async for event in device.copy("config.txt", "/tmp/config.txt"):
+                if isinstance(event, CopyProgress):
+                    print(f"{event.src}: {event.copied}/{event.total} bytes")
+                elif isinstance(event, CopyFailure):
+                    print(f"Copy failed: {event.error}")
+        except CopyError as exc:
+            print(f"SCP transfer failed: {exc}")
+
+
+asyncio.run(copy_config())
+```
