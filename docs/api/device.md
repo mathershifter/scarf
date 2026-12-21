@@ -60,6 +60,35 @@ instead, allowing a different trusted device to appear at a reused address.
 identity, command, exit status, stdout, and stderr. The result exposes
 `to_json`. Call `result.parse(platform=...)` to return a `ParsedResult` with
 TextFSM records; use `to_parsed_dict` or `to_parsed_json` for parsed output.
+Pass `template_dir=Path(...)` to parse with a custom NTC template directory.
+
+A custom template directory has a top-level `index` file. Its header must be
+`Template, Hostname, Platform, Command`, and each row names the corresponding
+template file, hostname pattern, platform, and command. For example:
+
+```text
+templates/
+├── index
+└── arista_eos_show_version.textfsm
+```
+
+```csv
+Template, Hostname, Platform, Command
+arista_eos_show_version.textfsm, .*, arista_eos, show version
+```
+
+The `Template` value must refer to a template file in that directory. When
+`template_dir` is supplied, NTC uses that directory's index by itself; it does
+not merge with or fall back to the bundled templates. For example:
+
+```python
+from pathlib import Path
+
+parsed = result.parse(
+    platform="arista_eos",
+    template_dir=Path("templates"),
+)
+```
 
 `Device.stream(command)` is an async iterator of output lines and raises
 `StreamError` if the command exits non-zero. `send_command()` is a convenience
