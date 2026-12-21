@@ -184,7 +184,7 @@ async def run_command(
     rate: float,
     parse_output: bool,
     platform: str | None,
-    template_dir: Path | None,
+    template_dir: Path | Sequence[Path] | None,
 ) -> None:
     if parse_output and not platform:
         raise CommandUsageError("--platform is required when --parse is set")

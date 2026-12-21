@@ -4,24 +4,21 @@
 
 - **Tool and check:** `pytest-cov` whole-project line coverage. The target is
   at least 90% total coverage.
-- **Measured baseline:** The latest full-suite run passed 45 tests and reports
-  67.43% package coverage, below the 90% threshold.
-- **Environment:** The tester used this worktree's `uv` environment with
-  `UV_CACHE_DIR=/private/tmp/scarf-scp-uv-cache`.
-- **Scope:** The latest report shows `src/scarf/split.py` at 100% coverage and
-  `src/scarf/device.py` at 71% (238 statements, 70 missed). The prior
-  uncovered-line report identified
-  `application.py`, `cli.py`, `device.py`, `result.py`, `scanner.py`,
-  `settings.py`, and `utils.py`; no newer line list is available.
+- **Measured baseline:** The latest full-suite run passed 49 tests and reports
+  69.02% package coverage, below the 90% threshold.
+- **Environment:** `uv` could not fetch the locked Pygments wheel. Tests ran in
+  an existing Python 3.12 environment with `PYTHONPATH=src`, so this is not a
+  locked-environment measurement.
+- **Scope:** The tester report lists uncovered lines in `application.py`,
+  `cli.py`, `device.py`, `result.py`, `scanner.py`, `settings.py`, and `utils.py`.
 - **Reason:** Existing tests leave substantial behavior in the listed modules
   untested.
 - **Risk:** Regressions in uncovered paths may not be caught, and the reported
   percentage remains below the project's target.
-- **Compensating checks:** The latest full-suite run passed 45 tests; focused
-  `SplitQueue` tests also pass with 100% file coverage. Add focused tests for
-  uncovered paths in `application.py`, `cli.py`, `device.py`, `result.py`,
-  `scanner.py`, `settings.py`, and `utils.py`, then rerun the full coverage
-  command in the worktree `uv` environment.
+- **Compensating checks:** The latest full-suite run passed 49 tests. Add
+  focused tests for uncovered paths in `application.py`, `cli.py`, `device.py`,
+  `result.py`, `scanner.py`, `settings.py`, and `utils.py`, then rerun the full
+  coverage command in the locked environment once dependency retrieval succeeds.
 - **Owner and removal condition:** Scarf maintainers. Add focused tests for
   uncovered behavior in `application.py`, `cli.py`, `device.py`, `result.py`,
   `scanner.py`, `settings.py`, and `utils.py`; use each coverage report to target
@@ -38,11 +35,11 @@ uv run pytest --cov=scarf --cov-report=term-missing --cov-report=xml --cov-fail-
 
 - **Tool and check:** Mypy type checking for `src/scarf` and `tests`. There is
   no Mypy dependency or configuration in `pyproject.toml`.
-- **Measured baseline:** `uv run mypy .` falls through to globally installed
-  Mypy and currently reports 26 errors. The review found no errors in
-  `src/scarf/split.py`; it noted a `str-bytes-safe` diagnostic at
-  `src/scarf/device.py:381`, along with missing dependency/stub and existing
-  project errors. A prior run with the project interpreter using
+- **Measured baseline:** `uv run mypy .` could not sync locked dependencies
+  because PyPI DNS was unavailable. The review's `uv run --no-sync mypy .`
+  reports 29 diagnostics, all missing dependency/stub imports or existing
+  typing issues; none are in the changed `src/scarf/result.py`. A prior run
+  with the project interpreter using
   `mypy --python-executable .venv/bin/python src/scarf tests` reported five
   baseline diagnostics and has not been rerun on this diff.
 - **Scope:** The prior five project diagnostics were an untyped `ntc_templates`
@@ -65,13 +62,15 @@ uv run pytest --cov=scarf --cov-report=term-missing --cov-report=xml --cov-fail-
 ## Ruff formatting failures
 
 - **Tool and check:** `uv run ruff check .` and `uv run ruff format --check .`.
-- **Measured baseline:** `uv run ruff check .` passes. The format check fails for
-  `src/scarf/application.py`, `src/scarf/cli.py`, `src/scarf/device.py`,
-  `src/scarf/settings.py`, and `src/scarf/utils.py`.
+- **Measured baseline:** The required `uv run` checks could not sync locked
+  dependencies because PyPI DNS was unavailable. With `--no-sync`, Ruff lint
+  passes and the format check fails for `src/scarf/application.py`,
+  `src/scarf/cli.py`, `src/scarf/device.py`, `src/scarf/settings.py`,
+  `src/scarf/utils.py`, and `tests/test_device_copy.py`.
 - The changed sections in `src/scarf/device.py` and all of
   `src/scarf/split.py` and `tests/test_split.py` are formatted. The remaining
   `device.py` format findings are in existing baseline sections.
-- **Scope:** Formatting in the five listed source files.
+- **Scope:** Formatting in the six listed files.
 - **Reason:** Existing formatting findings remain in those source files.
 - **Risk:** The format check does not pass, making style regressions in those
   paths harder to spot.

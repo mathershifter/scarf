@@ -1,7 +1,8 @@
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from ntc_templates.parse import parse_output
+from ntc_templates.parse import ParsingException, parse_output
 from pydantic import BaseModel, ConfigDict
 
 
@@ -21,19 +22,41 @@ class Result(BaseModel):
         self,
         *,
         platform: str,
-        template_dir: Path | None = None,
+        template_dir: Path | Sequence[Path] | None = None,
     ) -> "ParsedResult":
-        """Return a parsed result with TextFSM records from stdout."""
+        """Parse stdout, trying custom directories in order then NTC defaults.
+
+        A custom directory is skipped only when its index has no matching
+        platform and command entry. Other template or parsing errors propagate.
+        """
         output = self.stdout
         if isinstance(output, bytes):
             output = output.decode("utf-8")
 
-        records = parse_output(
-            platform=platform,
-            command=self.command,
-            data=output,
-            template_dir=str(template_dir) if template_dir else None,
-        )
+        template_dirs: Sequence[Path]
+        if isinstance(template_dir, Path):
+            template_dirs = (template_dir,)
+        else:
+            template_dirs = template_dir or ()
+
+        for custom_template_dir in template_dirs:
+            try:
+                records = parse_output(
+                    platform=platform,
+                    command=self.command,
+                    data=output,
+                    template_dir=str(custom_template_dir),
+                )
+            except ParsingException:
+                continue
+            break
+        else:
+            records = parse_output(
+                platform=platform,
+                command=self.command,
+                data=output,
+            )
+
         return ParsedResult(
             **self.model_dump(exclude={"platform", "results"}),
             platform=platform,

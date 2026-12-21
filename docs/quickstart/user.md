@@ -63,4 +63,33 @@ Other configuration includes `SCARF_SSH_USERNAME`, `SCARF_SSH_PASSWORD`,
 scarf --target switch-a.example.com run --parse --platform arista_eos show version
 ```
 
-Use `--template-dir` to provide custom templates and an NTC-compatible `index`.
+Use `--template-dir` with `--parse` to add custom TextFSM template
+directories. Each directory needs a top-level `index` with the NTC header
+`Template, Hostname, Platform, Command`; each `Template` value names a file in
+that directory. For example:
+
+```text
+site-templates/
+├── index
+└── arista_eos_show_version.textfsm
+```
+
+The `index` file contains a header and a row for each template:
+
+```csv
+Template, Hostname, Platform, Command
+arista_eos_show_version.textfsm, .*, arista_eos, show version
+```
+
+Repeat `--template-dir` to search multiple directories. Scarf checks them in
+the order supplied, then checks the bundled NTC templates. It advances to the
+next index only when the current index has no matching platform and command;
+index or matched-template errors do not fall through to another directory.
+
+```sh
+scarf --target switch-a.example.com run --parse \
+  --platform arista_eos \
+  --template-dir ./site-templates \
+  --template-dir ./team-templates \
+  show version
+```
