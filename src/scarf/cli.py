@@ -136,9 +136,7 @@ def scan(ctx, rate, watch) -> None:
 
 @cli.command()
 @click.argument("command", nargs=-1, required=True)
-@click.option(
-    "--watch", is_flag=True, help="Repeat discovery and run on new devices"
-)
+@click.option("--watch", is_flag=True, help="Repeat discovery and run on new devices")
 @click.option(
     "--parse",
     "parse_output",

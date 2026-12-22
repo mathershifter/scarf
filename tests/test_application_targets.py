@@ -11,7 +11,7 @@ class FakeDevice:
         self.identity = None
         self.auth = auth
         self.known_hosts = known_hosts
-        self.commands = []
+        self.commands: list[str] = []
 
     async def connect(self):
         pass
@@ -107,6 +107,45 @@ async def test_run_with_scan_targets_uses_scanner(monkeypatch):
 
     assert scanned_targets == ["192.0.2.0/24"]
     assert printed == ["[dim]192.0.2.10[/dim] version output"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("parse_output", [False, True])
+async def test_run_decodes_byte_stderr_on_failure(monkeypatch, parse_output):
+    messages = []
+
+    class FailedDevice(FakeDevice):
+        async def run(self, command: str) -> Result:
+            return Result(
+                target=self.target,
+                identity=self.identity,
+                command=command,
+                exit_status=1,
+                stdout="",
+                stderr=b"permission denied",
+            )
+
+    monkeypatch.setattr(
+        application,
+        "Device",
+        lambda *args, **kwargs: FailedDevice(*args, **kwargs),
+    )
+    monkeypatch.setattr(application.console, "log", messages.append)
+
+    await application.run_command(
+        make_settings(targets=["edge-sw.lab"], scan_targets=[]),
+        ("show", "version"),
+        watch=False,
+        rate=10,
+        parse_output=parse_output,
+        platform="cisco_ios" if parse_output else None,
+        template_dir=None,
+    )
+
+    assert any(
+        "Command returned non-zero status: 1 permission denied" in message
+        for message in messages
+    )
 
 
 @pytest.mark.asyncio

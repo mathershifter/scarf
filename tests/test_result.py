@@ -1,9 +1,8 @@
 from pathlib import Path
 
 import pytest
-from ntc_templates.parse import ParsingException
 
-from scarf.result import Result
+from scarf.result import ParsingException, Result
 
 
 def make_result(stdout: str | bytes = "Version: 1.0") -> Result:

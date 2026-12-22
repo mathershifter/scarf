@@ -68,8 +68,9 @@ async def _dispatch(
         while True:
             async with condition:
                 await condition.wait_for(
-                    lambda: closing
-                    or any(endpoint not in active for endpoint in pending)
+                    lambda: (
+                        closing or any(endpoint not in active for endpoint in pending)
+                    )
                 )
                 if closing:
                     return
@@ -195,11 +196,13 @@ async def run_command(
 
     async def run_on_device(device: Device, prefix: str) -> None:
         result = await device.run(command_line)
+        stderr = result.stderr
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode("utf-8")
         if parse_output:
             if result.exit_status != 0:
                 raise RunError(
-                    f"Command returned non-zero status: {result.exit_status} "
-                    f"{result.stderr}"
+                    f"Command returned non-zero status: {result.exit_status} {stderr}"
                 )
             assert platform is not None
             try:
@@ -222,7 +225,7 @@ async def run_command(
             rich.print(f"{prefix}{line}")
         if result.exit_status != 0:
             raise RunError(
-                f"Command returned non-zero status: {result.exit_status} {result.stderr}"
+                f"Command returned non-zero status: {result.exit_status} {stderr}"
             )
 
     await _dispatch_command(settings, run_on_device, watch=watch, rate=rate)

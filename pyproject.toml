@@ -39,3 +39,10 @@ dev = [
     "pytest-cov>=7.1.0",
     "ruff>=0.15.17",
 ]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src/scarf", "tests"]
+mypy_path = "typings"
+show_error_codes = true
+warn_unused_ignores = true
