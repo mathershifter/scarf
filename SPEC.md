@@ -44,6 +44,7 @@ Global options go before the subcommand.
 
 | Option | Environment variable | Default | Description |
 |---|---|---|---|
+| `-v`, `--version` | — | — | Show the installed version and exit |
 | `-t`, `--target` | `SCARF_TARGETS` | empty | Direct hostname or host address; may be repeated |
 | `-s`, `--scan` | `SCARF_SCAN` | empty | IP address or network to scan; may be repeated |
 | `-l`, `--username` | `SCARF_SSH_USERNAME` | `admin` | SSH username |
@@ -85,8 +86,8 @@ This command requires `--scan`.
 Examples:
 
 ```sh
-scarf --scan 192.0.2.0/24 scan --once
-scarf --scan 192.0.2.0/24 scan --watch --rate 2
+uv run scarf --scan 192.0.2.0/24 scan --once
+uv run scarf --scan 192.0.2.0/24 scan --watch --rate 2
 ```
 
 ### `scarf run <command...>`
@@ -98,6 +99,9 @@ discovered endpoint. `--watch` keeps scanning and runs the command when a new
 endpoint identity appears. Scanned command execution is concurrent with
 discovery, with eight command workers. Pending work is coalesced per IP address.
 `--watch` is only valid with `--scan`.
+With `--watch`, `-r`, `--rate` sets the minimum interval between the start of
+scan passes (default `10` seconds); a slow pass can make the actual interval
+longer.
 
 `--parse --platform <name>` parses the captured output using the NTC TextFSM
 template matching that platform and command. Parsing is intended for finite
@@ -114,19 +118,19 @@ requested platform and command. Index, configuration, and matched-template
 errors do not trigger fallback. `Result.parse(template_dir=...)` accepts one
 `Path` or a sequence of paths with the same lookup order.
 
-Parsed output is JSON containing the target, SSH fingerprint, platform,
-command, and the list of TextFSM records. If no index, including the bundled
-index, has a matching entry, Scarf reports a parse error for that device and
-continues processing other devices. CLI parsing errors are reported per device;
-the Python API propagates template and configuration errors.
+Parsed output is JSON containing the target, optional SSH fingerprint,
+platform, command, and the list of TextFSM records. If no index, including the
+bundled index, has a matching entry, Scarf reports a parse error for that device
+and continues processing other devices. CLI parsing errors are reported per
+device; the Python API propagates template and configuration errors.
 
 Examples:
 
 ```sh
-scarf --target switch-a.example.com run show version
-scarf --scan 192.0.2.0/24 run show version
-scarf --scan 192.0.2.0/24 run --watch show version
-scarf --target 192.0.2.10 run --parse --platform arista_eos show version
+uv run scarf --target switch-a.example.com run show version
+uv run scarf --scan 192.0.2.0/24 run show version
+uv run scarf --scan 192.0.2.0/24 run --watch show version
+uv run scarf --target 192.0.2.10 run --parse --platform arista_eos show version
 ```
 
 ### `scarf stream <command...>`
@@ -137,13 +141,16 @@ output lines as they arrive, using the supplied target string in output. With
 endpoint. `--watch` keeps scanning and starts the command when a new endpoint
 identity appears. It uses the same concurrent discovery and per-IP
 pending-work behavior as `run`. `--watch` is only valid with `--scan`.
+With `--watch`, `-r`, `--rate` sets the minimum interval between the start of
+scan passes (default `10` seconds); a slow pass can make the actual interval
+longer.
 
 Examples:
 
 ```sh
-scarf --target switch-a.example.com stream show logging
-scarf --scan 192.0.2.0/24 stream show logging
-scarf --scan 192.0.2.0/24 stream --watch show logging
+uv run scarf --target switch-a.example.com stream show logging
+uv run scarf --scan 192.0.2.0/24 stream show logging
+uv run scarf --scan 192.0.2.0/24 stream --watch show logging
 ```
 
 Both commands join their arguments with spaces before sending them to the
@@ -205,6 +212,8 @@ key causes it to appear as a new identity.
 ## 6. Scanner API
 
 `Scanner` is defined in `src/scarf/scanner.py`.
+See the [Scanner API reference](docs/api/scanner.md) for constructor options
+and usage examples.
 
 - `scan_once()` is an async iterator for one complete probe pass. It yields
   unconnected `Device` instances; the caller connects before running commands.
@@ -308,8 +317,13 @@ Development commands from a worktree:
 uv sync --locked
 uv run ruff check .
 uv run ruff format --check .
-uv run pytest
+uv run mypy .
+uv run pytest --cov=scarf --cov-report=term-missing --cov-report=xml --cov-fail-under=90
+uv build
 ```
+
+The suite must maintain at least 90% total line coverage. The GitHub Actions
+quality workflow runs the same commands on pushes and pull requests.
 
 See the [development quickstart](docs/quickstart/development.md) and
 [contributing guide](docs/contributing.md) for more context.

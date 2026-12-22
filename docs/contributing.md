@@ -11,10 +11,15 @@ Run the project's current checks before sharing a change:
 
 ```sh
 uv sync --locked
-uv run pytest
 uv run ruff check .
 uv run ruff format --check .
+uv run mypy .
+uv run pytest --cov=scarf --cov-report=term-missing --cov-report=xml --cov-fail-under=90
+uv build
 ```
+
+GitHub Actions runs these checks on pushes and pull requests. Keep this list
+aligned with [the quality workflow](../.github/workflows/quality.yml).
 
 Do not silently ignore failing checks. If an existing project limitation
 prevents a required check from passing, document the exact scope, risk,
