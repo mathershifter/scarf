@@ -61,7 +61,9 @@ identity, command, exit status, stdout, and stderr. The result exposes
 `to_json`. Call `result.parse(platform=...)` to return a `ParsedResult` with
 TextFSM records; use `to_parsed_dict` or `to_parsed_json` for parsed output.
 Pass `template_dir=Path(...)` or a sequence of paths to search custom NTC
-template directories.
+template directories. To parse with a specific TextFSM file without an index,
+pass its path as `template=Path(...)` instead. `template` and `template_dir`
+cannot be used together.
 
 Each custom directory must have a top-level `index` with the NTC header
 `Template, Hostname, Platform, Command`. The `Template` field names a template
@@ -91,6 +93,24 @@ parsed = result.parse(
     template_dir=[Path("templates/site"), Path("templates/team")],
 )
 ```
+
+For a standalone template file, the `index` is not needed:
+
+```python
+from pathlib import Path
+
+
+parsed = result.parse(
+    template=Path("templates/version.textfsm"),
+)
+```
+
+`platform` is optional with a specific template. If supplied, it is recorded
+on the returned `ParsedResult` but does not select the template; otherwise,
+`ParsedResult.platform` is `None`. Index lookup through `template_dir` or
+bundled NTC templates still requires `platform`. The supplied file is parsed
+directly as TextFSM, and its field names become lowercase result keys. File
+and TextFSM template errors propagate to the caller.
 
 `Device.stream(command)` is an async iterator of output lines and raises
 `StreamError` if the command exits non-zero. `send_command()` is a convenience
