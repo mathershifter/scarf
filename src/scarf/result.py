@@ -4,6 +4,7 @@ from typing import Any
 
 from ntc_templates.parse import ParsingException, parse_output
 from pydantic import BaseModel, ConfigDict
+from textfsm import TextFSM  # type: ignore[import-untyped]  # TextFSM has no stubs.
 
 
 class Result(BaseModel):
@@ -21,41 +22,61 @@ class Result(BaseModel):
     def parse(
         self,
         *,
-        platform: str,
+        platform: str | None = None,
         template_dir: Path | Sequence[Path] | None = None,
+        template: Path | None = None,
     ) -> "ParsedResult":
-        """Parse stdout, trying custom directories in order then NTC defaults.
+        """Parse stdout with a specific template or indexed NTC templates.
 
-        A custom directory is skipped only when its index has no matching
+        A specific ``template`` cannot be combined with ``template_dir`` and
+        allows ``platform`` to be omitted. Indexed lookup requires ``platform``;
+        a custom directory is skipped only when its index has no matching
         platform and command entry. Other template or parsing errors propagate.
         """
+        if template is not None:
+            if template_dir is not None:
+                raise ValueError("template and template_dir cannot be used together")
+        elif platform is None:
+            raise ValueError("platform is required when template is not provided")
+
         output = self.stdout
         if isinstance(output, bytes):
             output = output.decode("utf-8")
 
-        template_dirs: Sequence[Path]
-        if isinstance(template_dir, Path):
-            template_dirs = (template_dir,)
+        if template is not None:
+            with template.open(encoding="utf-8") as template_file:
+                parser = TextFSM(template_file)
+                records = [
+                    {
+                        key.lower(): value
+                        for key, value in zip(parser.header, row, strict=True)
+                    }
+                    for row in parser.ParseText(output)
+                ]
         else:
-            template_dirs = template_dir or ()
+            template_dirs: Sequence[Path]
+            if isinstance(template_dir, Path):
+                template_dirs = (template_dir,)
+            else:
+                template_dirs = template_dir or ()
 
-        for custom_template_dir in template_dirs:
-            try:
+            for custom_template_dir in template_dirs:
+                try:
+                    records = parse_output(
+                        platform=platform,
+                        command=self.command,
+                        data=output,
+                        template_dir=str(custom_template_dir),
+                    )
+                except ParsingException:
+                    continue
+                break
+            else:
                 records = parse_output(
                     platform=platform,
                     command=self.command,
                     data=output,
-                    template_dir=str(custom_template_dir),
                 )
-            except ParsingException:
-                continue
-            break
-        else:
-            records = parse_output(
-                platform=platform,
-                command=self.command,
-                data=output,
-            )
 
         return ParsedResult(
             **self.model_dump(exclude={"platform", "results"}),
@@ -70,9 +91,9 @@ class Result(BaseModel):
 
 
 class ParsedResult(Result):
-    """Command result with parsed records from a platform template."""
+    """Command result with parsed TextFSM records."""
 
-    platform: str
+    platform: str | None
     results: list[dict[str, Any]]
 
     @property

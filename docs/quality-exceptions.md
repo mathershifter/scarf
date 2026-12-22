@@ -4,18 +4,22 @@
 
 - **Tool and check:** `pytest-cov` whole-project line coverage. The target is
   at least 90% total coverage.
-- **Measured baseline:** The latest full-suite run passed 49 tests and reports
-  69.02% package coverage, below the 90% threshold.
-- **Environment:** `uv` could not fetch the locked Pygments wheel. Tests ran in
-  an existing Python 3.12 environment with `PYTHONPATH=src`, so this is not a
-  locked-environment measurement.
-- **Scope:** The tester report lists uncovered lines in `application.py`,
-  `cli.py`, `device.py`, `result.py`, `scanner.py`, `settings.py`, and `utils.py`.
+- **Measured baseline:** The latest full-suite run passed 52 tests and reports
+  69.39% total coverage, below the 90% threshold.
+- **Environment:** The locked `uv` run could not fetch `python-dotenv`. Tests
+  ran in an existing Python 3.12 environment with `PYTHONPATH=src`, so this is
+  not a locked-environment measurement.
+- **Scope:** The tester report gives per-file coverage as covered/total lines:
+  `application.py` 93/149, `cli.py` 55/68, `device.py` 168/238,
+  `result.py` 47/50, `scanner.py` 84/166, `settings.py` 61/65, `split.py`
+  67/67, and `utils.py` 0/31. The remaining uncovered `result.py` lines are
+  90, 102, and 110. Uncovered lines remain in every listed module except
+  `split.py`.
 - **Reason:** Existing tests leave substantial behavior in the listed modules
   untested.
 - **Risk:** Regressions in uncovered paths may not be caught, and the reported
   percentage remains below the project's target.
-- **Compensating checks:** The latest full-suite run passed 49 tests. Add
+- **Compensating checks:** The latest full-suite run passed 52 tests. Add
   focused tests for uncovered paths in `application.py`, `cli.py`, `device.py`,
   `result.py`, `scanner.py`, `settings.py`, and `utils.py`, then rerun the full
   coverage command in the locked environment once dependency retrieval succeeds.
@@ -37,21 +41,24 @@ uv run pytest --cov=scarf --cov-report=term-missing --cov-report=xml --cov-fail-
   no Mypy dependency or configuration in `pyproject.toml`.
 - **Measured baseline:** `uv run mypy .` could not sync locked dependencies
   because PyPI DNS was unavailable. The review's `uv run --no-sync mypy .`
-  reports 29 diagnostics, all missing dependency/stub imports or existing
-  typing issues; none are in the changed `src/scarf/result.py`. A prior run
-  with the project interpreter using
+  reports 30 environment or baseline diagnostics, with no code-shape/type
+  errors in the new direct-template logic. A prior run with the project
+  interpreter using
   `mypy --python-executable .venv/bin/python src/scarf tests` reported five
   baseline diagnostics and has not been rerun on this diff.
 - **Scope:** The prior five project diagnostics were an untyped `ntc_templates`
-  import at `src/scarf/result.py:4`, three bytes-interpolation diagnostics in
+  import at `src/scarf/result.py:5`, three bytes-interpolation diagnostics in
   `src/scarf/device.py` and `src/scarf/application.py`, and an untyped fixture
-  in `tests/test_application_targets.py`.
+  in `tests/test_application_targets.py`. The direct TextFSM import at
+  `src/scarf/result.py:7` has a narrow `import-untyped` ignore because TextFSM
+  does not publish type stubs.
 - **Reason:** Mypy is not a development dependency and the project has no
   checked-path configuration, so `uv run` does not select the project
   interpreter for Mypy.
 - **Risk:** Type errors can go undetected, while the global Mypy invocation
   mixes project diagnostics with environment and dependency errors.
-- **Compensating checks:** Pytest and Ruff checks provide no equivalent static
+- **Compensating checks:** The `Result.parse(template=...)` test checks the
+  direct parser's record shape. Pytest and Ruff provide no equivalent static
   type check; no clean project Mypy run is available.
 - **Owner and removal condition:** Scarf maintainers. Add Mypy as a development
   dependency, configure `[tool.mypy]` in `pyproject.toml` to check `src/scarf`
@@ -77,6 +84,6 @@ uv run pytest --cov=scarf --cov-report=term-missing --cov-report=xml --cov-fail-
 - **Compensating checks:** Continue running the pytest suite and reviewing
   changes to the affected paths; `src/scarf/split.py` and
   `tests/test_split.py` pass the format check.
-- **Owner and removal condition:** Scarf maintainers. Format the five listed
-  source files, then rerun `uv run ruff format --check .`. Remove this exception
+- **Owner and removal condition:** Scarf maintainers. Format the six listed
+  files, then rerun `uv run ruff format --check .`. Remove this exception
   when both Ruff checks pass.

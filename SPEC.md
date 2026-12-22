@@ -284,6 +284,13 @@ order. A directory is skipped only when its index lacks an entry for the
 requested platform and command; other index, configuration, or template errors
 propagate from `Result.parse()` and do not trigger fallback.
 
+Python callers may pass `template=Path(...)` to `Result.parse()` to parse with
+one TextFSM file directly, without an index. The `template` and `template_dir`
+arguments are mutually exclusive. `platform` may be omitted in this mode; if
+provided, it is included in the result but does not select the template. The
+returned `ParsedResult.platform` is `None` when omitted. Indexed parsing still
+requires `platform`. File and TextFSM template errors propagate.
+
 The parser is opt-in and does not affect raw command execution. Scarf does not
 infer an operating system from the SSH key or run platform-specific detection
 commands.

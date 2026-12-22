@@ -75,3 +75,38 @@ def test_parse_propagates_non_missing_template_errors(monkeypatch, tmp_path):
         make_result().parse(platform="arista_eos", template_dir=Path(tmp_path))
 
     assert raised.value is error
+
+
+def test_parse_uses_specific_template_file(monkeypatch, tmp_path):
+    template = tmp_path / "version.textfsm"
+    template.write_text(
+        "Value VERSION (\\S+)\n\nStart\n  ^Version: ${VERSION} -> Record\n",
+        encoding="utf-8",
+    )
+
+    def fail_if_index_lookup_is_used(**kwargs):
+        raise AssertionError("specific template should bypass index lookup")
+
+    monkeypatch.setattr("scarf.result.parse_output", fail_if_index_lookup_is_used)
+
+    parsed = make_result().parse(template=template)
+
+    assert parsed.platform is None
+    assert parsed.results == [{"version": "1.0"}]
+
+    parsed_with_platform = make_result().parse(platform="custom_os", template=template)
+    assert parsed_with_platform.platform == "custom_os"
+
+
+def test_parse_requires_platform_for_index_lookup():
+    with pytest.raises(ValueError, match="platform is required"):
+        make_result().parse()
+
+
+def test_parse_rejects_template_with_template_dir(tmp_path):
+    with pytest.raises(ValueError, match="cannot be used together"):
+        make_result().parse(
+            platform="arista_eos",
+            template=tmp_path / "version.textfsm",
+            template_dir=tmp_path,
+        )
