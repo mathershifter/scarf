@@ -7,6 +7,7 @@ def split_keyval(line: str, sep: str = ":") -> tuple[str, str | None]:
     parts = [p.strip() for p in line.split(sep, maxsplit=1)]
     return parts[0], sep.join(parts[1:]) if len(parts) > 1 else None
 
+
 def snake_case(s: str) -> str:
     s = s.strip()
 
@@ -23,6 +24,7 @@ def snake_case(s: str) -> str:
         return re.sub(r"(?<!^)(?=[A-Z])", "_", s).lower()
 
     return s
+
 
 def numerize(s: str | None) -> str | None:
     """Extract the first number from a string."""

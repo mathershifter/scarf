@@ -20,10 +20,14 @@ class Settings(BaseSettings):
     username: str = Field(validation_alias="SCARF_SSH_USERNAME", default="admin")
     password: str = Field(validation_alias="SCARF_SSH_PASSWORD", default="password")
     max_hosts: int = Field(validation_alias="SCARF_MAX_HOSTS", default=65_536)
-    verify_host_key: bool = Field(validation_alias="SCARF_VERIFY_HOST_KEY", default=True)
+    verify_host_key: bool = Field(
+        validation_alias="SCARF_VERIFY_HOST_KEY", default=True
+    )
     allow_ip_reuse: bool = Field(validation_alias="SCARF_ALLOW_IP_REUSE", default=False)
     log_dir: Path = Field(validation_alias="SCARF_LOG_DIR", default=Path.cwd())
-    lock_dir: Path = Field(validation_alias="SCARF_LOCK_DIR", default=Path(gettempdir()) / "scarf_locks")
+    lock_dir: Path = Field(
+        validation_alias="SCARF_LOCK_DIR", default=Path(gettempdir()) / "scarf_locks"
+    )
 
     @model_validator(mode="after")
     def validate_target_selection(self) -> "Settings":
@@ -48,9 +52,7 @@ class Settings(BaseSettings):
             return "scan"
 
         if not self.targets and not self.scan_targets:
-            raise TargetConfigurationError(
-                "Provide a --target host or a --scan range"
-            )
+            raise TargetConfigurationError("Provide a --target host or a --scan range")
 
         if watch and self.targets:
             raise TargetConfigurationError("--watch requires --scan, not --target")

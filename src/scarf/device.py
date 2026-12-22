@@ -24,6 +24,7 @@ type SCPPath = str | bytes | PurePath
 # AsyncSSH treats an empty list as a request for its default known_hosts file.
 _EMPTY_KNOWN_HOSTS = b"\n"
 
+
 class HostKeyClient(asyncssh.SSHClient):
     """Capture a server key and optionally require a discovered fingerprint."""
 
@@ -72,6 +73,7 @@ class AuthMethod(enum.StrEnum):
     GSSAPI_WITH_MIC = "gssapi-with-mic"
     NONE = "none"
 
+
 @dataclass
 class AuthHandler:
     """Base class for authentication handlers."""
@@ -79,11 +81,14 @@ class AuthHandler:
     def get_auth_kwargs(self) -> dict[str, Any]:
         return asdict(self)
 
+
 @dataclass
 class PasswordHandler(AuthHandler):
     """Password authentication handler."""
+
     username: str
     password: str
+
 
 @dataclass
 class PublicKeyHandler(AuthHandler):
@@ -229,7 +234,6 @@ class Device:
             with suppress(asyncssh.Error, OSError, TimeoutError):
                 await conn.wait_closed()
 
-
     def _prefixed(self, cmd: str) -> str:
         """Prepend workspace cd so every command runs in the right directory.
 
@@ -241,8 +245,9 @@ class Device:
 
         return f"cd {shlex.quote(self._context)} && {cmd}"
 
-
-    def _handle_auth(self, auth: AuthHandler | tuple[str, str] | None) -> AuthHandler | None:
+    def _handle_auth(
+        self, auth: AuthHandler | tuple[str, str] | None
+    ) -> AuthHandler | None:
         if isinstance(auth, tuple):
             return PasswordHandler(username=auth[0], password=auth[1])
         return auth
@@ -391,7 +396,7 @@ class Device:
                 yield stripped
 
             complete = await process.wait()
-            
+
             err = complete.stderr or ""
             if isinstance(err, bytes):
                 err = err.decode("utf-8")
@@ -405,8 +410,11 @@ class Device:
         """Run *cmd* in the workspace directory and return stdout."""
         result = await self.run(cmd)
         if result.exit_status != 0:
+            stderr = result.stderr
+            if isinstance(stderr, bytes):
+                stderr = stderr.decode("utf-8")
             raise RunError(
-                f"Command returned non-zero status: {result.exit_status} {result.stderr}"
+                f"Command returned non-zero status: {result.exit_status} {stderr}"
             )
 
         return result.stdout

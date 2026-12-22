@@ -8,7 +8,7 @@ from scarf.device import CopyError, CopyFailure, CopyProgress, Device
 
 def connected_device():
     device = Device("192.0.2.10")
-    device._conn = object() # type: ignore
+    device._conn = object()
     return device
 
 
