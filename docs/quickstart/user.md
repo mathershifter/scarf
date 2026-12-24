@@ -1,7 +1,9 @@
 # User quickstart
 
-Scarf requires Python 3.12 or newer. Install it with `uv sync`, then select
-direct connection with `--target` or network discovery with `--scan`.
+Scarf requires Python 3.12 or newer. From a project checkout, install the
+locked environment with `uv sync --locked` and invoke the CLI with
+`uv run scarf`. Select direct connection with `--target` or network discovery
+with `--scan`.
 
 ## Connect to named hosts
 
@@ -10,8 +12,8 @@ probing first and uses AsyncSSH's configured known-hosts file for host-key
 verification by default.
 
 ```sh
-scarf --target switch-a.example.com run show version
-scarf --target switch-a.example.com stream show logging
+uv run scarf --target switch-a.example.com run show version
+uv run scarf --target switch-a.example.com stream show logging
 ```
 
 `run` collects the command output until it exits. `stream` prints lines as they
@@ -24,9 +26,9 @@ address and checks the discovered host-key fingerprint when it connects to a
 device.
 
 ```sh
-scarf --scan 192.0.2.0/24 scan --once
-scarf --scan 192.0.2.0/24 run show version
-scarf --scan 192.0.2.0/24 stream --watch show logging
+uv run scarf --scan 192.0.2.0/24 scan --once
+uv run scarf --scan 192.0.2.0/24 run show version
+uv run scarf --scan 192.0.2.0/24 stream --watch show logging
 ```
 
 `--watch` is available for `run` and `stream` only with `--scan`. `scan` and
@@ -41,14 +43,14 @@ usage error.
 
 ```sh
 export SCARF_TARGETS='["switch-a.example.com", "192.0.2.10"]'
-scarf run show version
+uv run scarf run show version
 ```
 
 For scanning instead:
 
 ```sh
 export SCARF_SCAN='["192.0.2.0/24"]'
-scarf scan --once
+uv run scarf scan --once
 ```
 
 Other configuration includes `SCARF_SSH_USERNAME`, `SCARF_SSH_PASSWORD`,
@@ -60,7 +62,7 @@ Other configuration includes `SCARF_SSH_USERNAME`, `SCARF_SSH_PASSWORD`,
 `run --parse` uses an NTC TextFSM template. Specify the platform explicitly:
 
 ```sh
-scarf --target switch-a.example.com run --parse --platform arista_eos show version
+uv run scarf --target switch-a.example.com run --parse --platform arista_eos show version
 ```
 
 Use `--template-dir` with `--parse` to add custom TextFSM template
@@ -87,7 +89,7 @@ next index only when the current index has no matching platform and command;
 index or matched-template errors do not fall through to another directory.
 
 ```sh
-scarf --target switch-a.example.com run --parse \
+uv run scarf --target switch-a.example.com run --parse \
   --platform arista_eos \
   --template-dir ./site-templates \
   --template-dir ./team-templates \

@@ -53,6 +53,8 @@ asyncio.run(scan_versions())
 By default, `Device` verifies a scanner-supplied fingerprint before
 authentication. `Scanner(allow_ip_reuse=True)` uses known-hosts validation
 instead, allowing a different trusted device to appear at a reused address.
+See the [Scanner API reference](scanner.md) for constructor options and watch
+events.
 
 ## Command results and streaming
 
