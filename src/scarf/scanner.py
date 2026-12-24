@@ -1,7 +1,7 @@
 import asyncio
 import socket
 import time
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
 from ipaddress import (
@@ -14,6 +14,7 @@ from ipaddress import (
 
 import asyncssh
 
+from scarf.config import DeviceConnectionOptions, ProbeConnectionOptions
 from scarf.device import (
     _EMPTY_KNOWN_HOSTS,
     AuthHandler,
@@ -114,7 +115,9 @@ class ProbeResult:
     fingerprint: str | None
 
 
-async def _check_ssh(ip: AnyIPAddress, timeout: float = 10.0) -> ProbeResult:
+async def _check_ssh(
+    ip: AnyIPAddress, timeout: float = 10.0, port: int = 22
+) -> ProbeResult:
     """Probe one endpoint and record its SSH host-key identity."""
     client = HostKeyClient()
     conn: asyncssh.SSHClientConnection | None = None
@@ -122,6 +125,7 @@ async def _check_ssh(ip: AnyIPAddress, timeout: float = 10.0) -> ProbeResult:
         conn = await asyncio.wait_for(
             asyncssh.connect(
                 str(ip),
+                port=port,
                 # An empty known-hosts data string lets the callback capture
                 # the key without consulting known-hosts files.
                 known_hosts=_EMPTY_KNOWN_HOSTS,
@@ -173,6 +177,8 @@ class Scanner:
         max_hosts: int = 65_536,
         known_hosts: KnownHosts = (),
         allow_ip_reuse: bool = False,
+        connection_options: Callable[[str], DeviceConnectionOptions] | None = None,
+        probe_options: Callable[[str], ProbeConnectionOptions] | None = None,
     ):
         self._netaddrs = Networks.from_addresses(networks)
         self._auth = auth
@@ -180,6 +186,8 @@ class Scanner:
         self._timeout = timeout
         self._known_hosts = known_hosts
         self._allow_ip_reuse = allow_ip_reuse
+        self._connection_options = connection_options
+        self._probe_options = probe_options
         if max_hosts < 1:
             raise ValueError("max_hosts must be a positive integer")
         if self._netaddrs.host_count > max_hosts:
@@ -205,28 +213,58 @@ class Scanner:
         """Probe hosts in fixed-size batches to cap per-pass memory use."""
         hosts = self._hosts()
         while True:
-            batch: list[AnyIPAddress] = []
+            batch: list[tuple[AnyIPAddress, ProbeConnectionOptions]] = []
             for _ in range(self._concurrency):
                 try:
-                    batch.append(await anext(hosts))
+                    host = await anext(hosts)
                 except StopAsyncIteration:
                     break
+                if self._probe_options is not None:
+                    options = self._probe_options(str(host))
+                elif self._connection_options is not None:
+                    connection = self._connection_options(str(host))
+                    options = ProbeConnectionOptions(
+                        port=connection.port,
+                        timeout=connection.timeout,
+                    )
+                else:
+                    options = ProbeConnectionOptions(
+                        port=22,
+                        timeout=self._timeout,
+                    )
+                batch.append((host, options))
             if not batch:
                 return
 
             results = await asyncio.gather(
-                *(_check_ssh(host, timeout=self._timeout) for host in batch)
+                *(
+                    _check_ssh(host, timeout=options.timeout, port=options.port)
+                    for host, options in batch
+                )
             )
             for result in results:
                 yield result
 
     def _device_for(self, result: ProbeResult) -> Device:
+        options = (
+            self._connection_options(str(result.endpoint))
+            if self._connection_options is not None
+            else DeviceConnectionOptions(
+                auth=self._auth,
+                port=22,
+                timeout=self._timeout,
+                known_hosts=self._known_hosts,
+                allow_ip_reuse=self._allow_ip_reuse,
+            )
+        )
         return Device(
             str(result.endpoint),
-            auth=self._auth,
+            auth=options.auth,
             identity=result.fingerprint,
-            known_hosts=self._known_hosts,
-            verify_identity=not self._allow_ip_reuse,
+            known_hosts=options.known_hosts,
+            verify_identity=not options.allow_ip_reuse,
+            port=options.port,
+            timeout=options.timeout,
         )
 
     async def scan_once(self) -> AsyncIterator[Device]:

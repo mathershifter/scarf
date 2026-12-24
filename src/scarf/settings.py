@@ -1,10 +1,23 @@
+import os
 from collections.abc import Iterable
 from pathlib import Path
 from tempfile import gettempdir
 from typing import Any, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, PrivateAttr, model_validator
 from pydantic_settings import BaseSettings
+
+from scarf.config import (
+    ConfigError,
+    ConnectionProfile,
+    DeviceConnectionOptions,
+    JumpConfigurationNotSupported,
+    PasswordConfig,
+    ProbeConnectionOptions,
+    ScarfConfig,
+    load_config,
+)
+from scarf.device import AuthHandler, PublicKeyHandler
 
 _base_dir = Path(__file__).parent.parent.resolve()
 
@@ -18,7 +31,9 @@ class Settings(BaseSettings):
     scan_targets: list[str] = Field(validation_alias="SCARF_SCAN", default=[])
     base_dir: Path = Field(validation_alias="SCARF_BASE_DIR", default=_base_dir)
     username: str = Field(validation_alias="SCARF_SSH_USERNAME", default="admin")
-    password: str = Field(validation_alias="SCARF_SSH_PASSWORD", default="password")
+    password: str = Field(
+        validation_alias="SCARF_SSH_PASSWORD", default="password", repr=False
+    )
     max_hosts: int = Field(validation_alias="SCARF_MAX_HOSTS", default=65_536)
     verify_host_key: bool = Field(
         validation_alias="SCARF_VERIFY_HOST_KEY", default=True
@@ -28,6 +43,9 @@ class Settings(BaseSettings):
     lock_dir: Path = Field(
         validation_alias="SCARF_LOCK_DIR", default=Path(gettempdir()) / "scarf_locks"
     )
+    _connection_config: ScarfConfig = PrivateAttr(default_factory=ScarfConfig.empty)
+    _cli_overrides: set[str] = PrivateAttr(default_factory=set)
+    _environment_overrides: set[str] = PrivateAttr(default_factory=set)
 
     @model_validator(mode="after")
     def validate_target_selection(self) -> "Settings":
@@ -65,6 +83,105 @@ class Settings(BaseSettings):
             return (self.username, self.password)
         return None
 
+    def probe_options(self, target: str) -> ProbeConnectionOptions:
+        """Resolve discovery settings without looking up target credentials."""
+        profile = self._connection_profile(target)
+        return ProbeConnectionOptions(
+            port=profile.port or 22,
+            timeout=profile.timeout or 10.0,
+        )
+
+    def connection_options(self, target: str) -> DeviceConnectionOptions:
+        """Resolve a target's connection options from config and CLI settings."""
+        profile = self._connection_profile(target)
+
+        username = self.username
+        if (
+            profile.username is not None
+            and "username" not in self._cli_overrides
+            and "username" not in self._environment_overrides
+        ):
+            username = profile.username
+
+        password_is_explicit = (
+            "password" in self._cli_overrides
+            or "password" in self._environment_overrides
+        )
+        auth: AuthHandler | tuple[str, str] | None
+        if password_is_explicit:
+            auth = (username, self.password) if username and self.password else None
+        elif profile.password is not None:
+            if isinstance(profile.password, PasswordConfig):
+                password = profile.password.value
+                password_env = profile.password.env
+            else:
+                password = profile.password
+                password_env = None
+            environment_password = (
+                os.environ.get(password_env) if password_env is not None else None
+            )
+            if environment_password:
+                password = environment_password
+            elif password is None and password_env is not None:
+                raise ConfigError(
+                    f"Environment variable {password_env} is required by "
+                    f"the connection profile for {target!r}"
+                )
+            auth = (username, password) if username and password is not None else None
+        elif profile.identity_file is not None:
+            auth = PublicKeyHandler(
+                username=username,
+                client_keys=[str(profile.identity_file)],
+            )
+        else:
+            auth = (username, self.password) if username and self.password else None
+
+        if "verify_host_key" in self._cli_overrides or (
+            "verify_host_key" in self._environment_overrides
+        ):
+            verify_host_key = self.verify_host_key
+        elif profile.verify_host_key is not None:
+            verify_host_key = profile.verify_host_key
+        elif profile.known_hosts is not None:
+            verify_host_key = True
+        else:
+            verify_host_key = self.verify_host_key
+
+        known_hosts = (
+            profile.known_hosts
+            if profile.known_hosts is not None
+            else (() if verify_host_key else None)
+        )
+        if not verify_host_key:
+            known_hosts = None
+
+        if "allow_ip_reuse" in self._cli_overrides or (
+            "allow_ip_reuse" in self._environment_overrides
+        ):
+            allow_ip_reuse = self.allow_ip_reuse
+        elif profile.allow_ip_reuse is not None:
+            allow_ip_reuse = profile.allow_ip_reuse
+        else:
+            allow_ip_reuse = self.allow_ip_reuse
+
+        return DeviceConnectionOptions(
+            auth=auth,
+            port=profile.port or 22,
+            timeout=profile.timeout or 10.0,
+            known_hosts=known_hosts,
+            allow_ip_reuse=allow_ip_reuse,
+        )
+
+    def _connection_profile(self, target: str) -> ConnectionProfile:
+        profile = self._connection_config.connection_for(target)
+        if profile.jump is not None:
+            self._connection_config.jump_for(profile.jump)
+            raise JumpConfigurationNotSupported(
+                f"Target {target!r} selects jump profile {profile.jump!r}, but "
+                "jump-box tunneling is not implemented yet"
+            )
+        return profile
+
 
 def configure_settings(
     *,
@@ -77,6 +194,8 @@ def configure_settings(
     lock_dir: Path | None = None,
     verify_host_key: bool | None = None,
     allow_ip_reuse: bool | None = None,
+    cwd: Path | None = None,
+    home: Path | None = None,
 ) -> Settings:
     selected_targets = list(targets)
     selected_scan_targets = list(scan_targets)
@@ -100,5 +219,26 @@ def configure_settings(
         settings_values["SCARF_ALLOW_IP_REUSE"] = allow_ip_reuse
 
     settings = Settings(**settings_values)
+    settings._connection_config = load_config(cwd=cwd, home=home)
+    settings._cli_overrides = {
+        name
+        for name, value in {
+            "username": username,
+            "password": password,
+            "verify_host_key": verify_host_key,
+            "allow_ip_reuse": allow_ip_reuse,
+        }.items()
+        if value is not None
+    }
+    settings._environment_overrides = {
+        name
+        for name, variable in {
+            "username": "SCARF_SSH_USERNAME",
+            "password": "SCARF_SSH_PASSWORD",
+            "verify_host_key": "SCARF_VERIFY_HOST_KEY",
+            "allow_ip_reuse": "SCARF_ALLOW_IP_REUSE",
+        }.items()
+        if variable in os.environ
+    }
     settings.log_dir.mkdir(parents=True, exist_ok=True)
     return settings

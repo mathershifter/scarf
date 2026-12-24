@@ -52,6 +52,23 @@ async def test_direct_connection_does_not_record_fingerprint(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_connection_uses_configured_port(monkeypatch):
+    connection = FakeConnection()
+
+    async def fake_connect(target, **kwargs):
+        assert target == "switch-a.lab"
+        assert kwargs["port"] == 2222
+        return connection
+
+    monkeypatch.setattr("scarf.device.asyncssh.connect", fake_connect)
+    device = Device("switch-a.lab", port=2222)
+
+    await device.connect()
+
+    await device.close()
+
+
+@pytest.mark.asyncio
 async def test_connection_verifies_supplied_fingerprint(monkeypatch):
     fingerprint = "SHA256:host-key"
     connection = FakeConnection()

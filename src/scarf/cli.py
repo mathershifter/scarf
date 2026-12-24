@@ -12,6 +12,7 @@ from scarf.application import (
     show_info,
     stream_command,
 )
+from scarf.config import ConfigError
 from scarf.settings import TargetConfigurationError, configure_settings
 
 
@@ -91,6 +92,8 @@ def cli(
         detail = exc.errors()[0].get("ctx", {}).get("error")
         message = str(detail) if detail is not None else str(exc)
         raise click.UsageError(message) from exc
+    except ConfigError as exc:
+        raise click.UsageError(str(exc)) from exc
 
 
 def _invoke(action) -> None:

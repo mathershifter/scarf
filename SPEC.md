@@ -66,6 +66,51 @@ exclusive. `SCARF_BASE_DIR` is also accepted by `Settings`.
 The lock and log directory options are retained in settings. Current CLI
 commands do not acquire device locks or write persistent application logs.
 
+### TOML connection configuration
+
+Scarf loads user settings from `~/.scarf/config.toml` and searches from the
+current directory toward the user's home directory for the nearest `.scarf`
+project file. The project file overlays the user settings. Explicit CLI values
+override environment values, which override TOML settings, which override
+built-in defaults.
+
+The TOML file supports `[defaults]`, `[hosts."pattern"]`,
+`[networks."CIDR"]`, and `[jumps.name]` tables. Connection fields are
+`username`, `password`, `password_env` (compatibility), `identity_file`,
+`port`, `timeout`, `known_hosts`, `verify_host_key`, `allow_ip_reuse`, and
+`jump`. Host patterns use shell-style wildcards. Network profiles match target IP addresses; broader
+matching networks apply before narrower networks, followed by matching host
+profiles.
+For equal-specificity host patterns, names are applied in sorted order.
+
+`password` accepts either a plain string or a table with `value` and `env`
+fields. `env` names an environment variable; its non-empty value overrides
+`value`, with `value` used as the fallback. An `env`-only table requires the
+named environment variable to be set. The former top-level `password_env`
+field remains accepted for compatibility; new configs should put `env` under
+`password`. If neither password setting nor `identity_file` is configured,
+Scarf uses `SCARF_SSH_PASSWORD` or its built-in default. `identity_file` cannot
+be combined with a password setting. Plain-text passwords are stored in the
+config file, so project config files containing them should not be committed.
+Relative identity and known-hosts paths are based on the file which defines
+them. Scarf reads known-hosts files and does not persist discovered
+fingerprints. A scanned device is pinned to the fingerprint found
+during that scan unless `allow_ip_reuse` selects known-hosts verification or
+`verify_host_key = false` disables host-key checks. A user-local known-hosts
+file can be selected with `known_hosts = "known_hosts"` in the home config;
+relative paths there resolve under `~/.scarf/`.
+
+Configured password sources are resolved when a command connects to a device.
+Discovery-only `scan` and `info` commands use profile ports and timeouts without
+requiring target credentials.
+
+Jump profiles accept a host, port, username, key path, password string or
+`value`/`env` table, compatibility `password_env`, and known-hosts path. A
+connection profile may select one with `jump = "name"`. This configuration is validated, but
+selecting a jump profile currently produces an unsupported-feature error;
+Scarf does not yet tunnel target connections through it. See the
+[user quickstart](docs/quickstart/user.md) for a TOML example.
+
 ### `scarf info`
 
 Probes the target set once and prints each reachable endpoint and its SSH host

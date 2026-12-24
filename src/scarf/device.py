@@ -6,6 +6,7 @@ import shlex
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import asdict, dataclass
+from dataclasses import field as dataclass_field
 from pathlib import Path, PurePath
 from typing import Any
 
@@ -87,7 +88,7 @@ class PasswordHandler(AuthHandler):
     """Password authentication handler."""
 
     username: str
-    password: str
+    password: str = dataclass_field(repr=False)
 
 
 @dataclass
@@ -158,11 +159,12 @@ class Device:
         target: str,
         auth: AuthHandler | tuple[str, str] | None = None,
         context: str | None = None,
-        timeout: int = 10,
+        timeout: float = 10,
         *,
         identity: str | None = None,
         known_hosts: KnownHosts = (),
         verify_identity: bool = True,
+        port: int = 22,
     ):
         self._target = target
         self._auth = self._handle_auth(auth)
@@ -173,6 +175,7 @@ class Device:
             str(known_hosts) if isinstance(known_hosts, Path) else known_hosts
         )
         self._verify_identity = verify_identity
+        self._port = port
 
         # Populated by connect() / create()
         self._conn: asyncssh.SSHClientConnection | None = None
@@ -205,6 +208,7 @@ class Device:
         conn = await asyncio.wait_for(
             asyncssh.connect(
                 self._target,
+                port=self._port,
                 known_hosts=known_hosts,
                 client_factory=client_factory,
                 **auth_kwargs,

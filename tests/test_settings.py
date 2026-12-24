@@ -79,6 +79,8 @@ def test_configure_settings_validates_explicit_modes_on_creation(tmp_path):
             max_hosts=65_536,
             log_dir=tmp_path / "logs",
             lock_dir=tmp_path / "locks",
+            cwd=tmp_path,
+            home=tmp_path / "home",
         )
 
 
@@ -108,6 +110,8 @@ def test_configure_settings_applies_explicit_values_and_creates_directories(tmp_
         lock_dir=locks,
         verify_host_key=False,
         allow_ip_reuse=True,
+        cwd=tmp_path,
+        home=tmp_path / "home",
     )
 
     assert settings.targets == ["edge-sw.lab"]
@@ -120,11 +124,12 @@ def test_configure_settings_applies_explicit_values_and_creates_directories(tmp_
     assert logs.is_dir()
 
 
-def test_cli_reports_conflicting_environment_targets_as_usage_error():
+def test_cli_reports_conflicting_environment_targets_as_usage_error(tmp_path):
     result = CliRunner().invoke(
         cli,
         ["run", "show", "version"],
         env={
+            "HOME": str(tmp_path),
             "SCARF_TARGETS": '["edge-sw.lab"]',
             "SCARF_SCAN": '["192.0.2.0/24"]',
         },
