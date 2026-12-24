@@ -6,11 +6,15 @@ from scarf.settings import Settings, TargetConfigurationError
 
 
 class FakeDevice:
-    def __init__(self, target: str, auth=None, known_hosts=()):
+    def __init__(
+        self, target: str, auth=None, known_hosts=(), port=22, timeout=10, **kwargs
+    ):
         self.target = target
         self.identity = None
         self.auth = auth
         self.known_hosts = known_hosts
+        self.port = port
+        self.timeout = timeout
         self.commands: list[str] = []
 
     async def connect(self):

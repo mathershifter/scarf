@@ -17,20 +17,30 @@ class CommandUsageError(ValueError):
     """A command option combination is invalid for the requested operation."""
 
 
-def _scanner(settings: Settings) -> Scanner:
+def _scanner(settings: Settings, *, resolve_device_options: bool = True) -> Scanner:
     return Scanner(
         settings.scan_targets,
         auth=settings.auth,
         max_hosts=settings.max_hosts,
         known_hosts=() if settings.verify_host_key else None,
         allow_ip_reuse=settings.allow_ip_reuse,
+        connection_options=(
+            settings.connection_options if resolve_device_options else None
+        ),
+        probe_options=settings.probe_options,
     )
 
 
 async def _direct_devices(settings: Settings) -> AsyncIterator[Device]:
-    known_hosts = () if settings.verify_host_key else None
     for target in settings.targets:
-        yield Device(target, auth=settings.auth, known_hosts=known_hosts)
+        options = settings.connection_options(target)
+        yield Device(
+            target,
+            auth=options.auth,
+            known_hosts=options.known_hosts,
+            port=options.port,
+            timeout=options.timeout,
+        )
 
 
 async def _dispatch(
@@ -139,13 +149,13 @@ async def _dispatch(
 
 async def show_info(settings: Settings) -> None:
     settings.validate_target_mode(scan_only=True)
-    async for device in _scanner(settings).scan_once():
+    async for device in _scanner(settings, resolve_device_options=False).scan_once():
         rich.print(f"{device.target}\t{device.identity or 'unknown fingerprint'}")
 
 
 async def scan_targets(settings: Settings, *, rate: float, watch: bool) -> None:
     settings.validate_target_mode(scan_only=True)
-    scanner = _scanner(settings)
+    scanner = _scanner(settings, resolve_device_options=False)
     devices = scanner.scan(rate=rate) if watch else scanner.scan_once()
     async for device in devices:
         if isinstance(device, SentinelDevice):

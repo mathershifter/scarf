@@ -6,6 +6,8 @@ import asyncssh
 import pytest
 
 import scarf.scanner as scanner_module
+from scarf.config import DeviceConnectionOptions
+from scarf.device import PasswordHandler
 from scarf.scanner import Network, Networks, ProbeResult, Scanner, SentinelDevice
 
 
@@ -128,8 +130,8 @@ async def test_check_ssh_treats_connection_failures_as_unreachable(
 async def test_probes_are_batched_and_scan_once_yields_reachable_hosts(monkeypatch):
     checked = []
 
-    async def check_ssh(address, timeout):
-        checked.append((str(address), timeout))
+    async def check_ssh(address, timeout, port):
+        checked.append((str(address), timeout, port))
         return ProbeResult(address, str(address).endswith(".2"), "SHA256:host")
 
     monkeypatch.setattr(scanner_module, "_check_ssh", check_ssh)
@@ -138,7 +140,38 @@ async def test_probes_are_batched_and_scan_once_yields_reachable_hosts(monkeypat
 
     assert [device.target for device in devices] == ["192.0.2.2"]
     assert devices[0].identity == "SHA256:host"
-    assert checked == [("192.0.2.1", 10.0), ("192.0.2.2", 10.0)]
+    assert checked == [("192.0.2.1", 10.0, 22), ("192.0.2.2", 10.0, 22)]
+
+
+@pytest.mark.asyncio
+async def test_scanner_uses_per_network_connection_options(monkeypatch):
+    checked = []
+
+    async def check_ssh(address, timeout, port):
+        checked.append((str(address), timeout, port))
+        return ProbeResult(address, True, "SHA256:host")
+
+    monkeypatch.setattr(scanner_module, "_check_ssh", check_ssh)
+    options = DeviceConnectionOptions(
+        auth=("lab-user", "secret"),
+        port=2202,
+        timeout=3.5,
+        known_hosts=(),
+        allow_ip_reuse=False,
+    )
+    scanner = Scanner(
+        ["192.0.2.10"],
+        auth=None,
+        connection_options=lambda target: options,
+    )
+
+    devices = [device async for device in scanner.scan_once()]
+
+    assert checked == [("192.0.2.10", 3.5, 2202)]
+    assert isinstance(devices[0]._auth, PasswordHandler)
+    assert devices[0]._auth.username == "lab-user"
+    assert devices[0]._port == 2202
+    assert devices[0]._timeout == 3.5
 
 
 @pytest.mark.asyncio
