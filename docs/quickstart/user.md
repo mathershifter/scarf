@@ -105,6 +105,49 @@ Jump profiles are parsed and validated so they can be used by the upcoming
 jump-box support. A profile that sets `jump = "lab"` currently fails with a
 clear error; Scarf does not yet tunnel through jump boxes.
 
+## Store passwords in a vault
+
+Define vault drivers in `~/.scarf/config.toml`, then reference an entry from a
+connection profile:
+
+```toml
+[vaults.lab]
+driver = "keyring"
+
+[hosts."switch-a.lab.example"]
+username = "lab-admin"
+password = { vault = "lab", key = "switch-a" }
+```
+
+The `keyring` driver selects the highest-priority secure backend provided by
+Python's `keyring` package, usually the operating system keychain. It does not
+fall back to the plaintext file backend. Set `service` to override the default
+service name (`scarf:<vault-name>`).
+
+For a file stored under `~/.scarf/`, configure a file driver in the home config:
+
+```toml
+[vaults.lab]
+driver = "encrypted-file"
+path = "vaults/lab.vault"
+```
+
+`plaintext-file` is also available on POSIX systems; it stores an unencrypted
+file with user-only file permissions through `keyrings.alt`. `encrypted-file`
+prompts to unlock its encrypted file and uses AES-GCM encryption with a
+Scrypt-derived key. File paths are relative to the config file that defines
+the vault. Encrypted vault updates are serialized across processes.
+
+Store and remove entries with hidden prompts:
+
+```sh
+scarf vault set lab switch-a
+scarf vault delete lab switch-a
+```
+
+The delete command asks for confirmation. Do not use `plaintext-file` when the
+vault needs protection at rest.
+
 ## Configure targets with the environment
 
 `SCARF_TARGETS` selects direct hosts, and `SCARF_SCAN` selects scan addresses.

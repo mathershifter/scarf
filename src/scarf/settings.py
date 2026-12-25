@@ -15,9 +15,11 @@ from scarf.config import (
     PasswordConfig,
     ProbeConnectionOptions,
     ScarfConfig,
+    VaultPasswordRef,
     load_config,
 )
 from scarf.device import AuthHandler, PublicKeyHandler
+from scarf.vault import PasswordVault
 
 _base_dir = Path(__file__).parent.parent.resolve()
 
@@ -44,6 +46,9 @@ class Settings(BaseSettings):
         validation_alias="SCARF_LOCK_DIR", default=Path(gettempdir()) / "scarf_locks"
     )
     _connection_config: ScarfConfig = PrivateAttr(default_factory=ScarfConfig.empty)
+    _password_vault: PasswordVault = PrivateAttr(
+        default_factory=lambda: PasswordVault({})
+    )
     _cli_overrides: set[str] = PrivateAttr(default_factory=set)
     _environment_overrides: set[str] = PrivateAttr(default_factory=set)
 
@@ -111,22 +116,26 @@ class Settings(BaseSettings):
         if password_is_explicit:
             auth = (username, self.password) if username and self.password else None
         elif profile.password is not None:
-            if isinstance(profile.password, PasswordConfig):
+            password: str | None
+            if isinstance(profile.password, VaultPasswordRef):
+                password = self._password_vault.get(
+                    profile.password.vault, profile.password.key
+                )
+            elif isinstance(profile.password, PasswordConfig):
                 password = profile.password.value
                 password_env = profile.password.env
+                environment_password = (
+                    os.environ.get(password_env) if password_env is not None else None
+                )
+                if environment_password:
+                    password = environment_password
+                elif password is None and password_env is not None:
+                    raise ConfigError(
+                        f"Environment variable {password_env} is required by "
+                        f"the connection profile for {target!r}"
+                    )
             else:
                 password = profile.password
-                password_env = None
-            environment_password = (
-                os.environ.get(password_env) if password_env is not None else None
-            )
-            if environment_password:
-                password = environment_password
-            elif password is None and password_env is not None:
-                raise ConfigError(
-                    f"Environment variable {password_env} is required by "
-                    f"the connection profile for {target!r}"
-                )
             auth = (username, password) if username and password is not None else None
         elif profile.identity_file is not None:
             auth = PublicKeyHandler(
@@ -182,6 +191,14 @@ class Settings(BaseSettings):
             )
         return profile
 
+    def set_vault_password(self, vault: str, key: str, password: str) -> None:
+        """Store a password in the configured vault."""
+        self._password_vault.set(vault, key, password)
+
+    def delete_vault_password(self, vault: str, key: str) -> None:
+        """Delete a password from the configured vault."""
+        self._password_vault.delete(vault, key)
+
 
 def configure_settings(
     *,
@@ -220,6 +237,7 @@ def configure_settings(
 
     settings = Settings(**settings_values)
     settings._connection_config = load_config(cwd=cwd, home=home)
+    settings._password_vault = PasswordVault(settings._connection_config.vaults)
     settings._cli_overrides = {
         name
         for name, value in {

@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -51,9 +51,41 @@ class PasswordConfig(_ConfigModel):
         return self
 
 
+class VaultPasswordRef(_ConfigModel):
+    """Reference a password stored in a named vault."""
+
+    vault: StrictStr = Field(min_length=1)
+    key: StrictStr = Field(min_length=1)
+
+
+class VaultProfile(_ConfigModel):
+    """Select a secret-storage driver and its settings."""
+
+    driver: Literal["keyring", "plaintext-file", "encrypted-file"]
+    path: Path | None = None
+    service: StrictStr | None = Field(default=None, min_length=1)
+
+    @field_validator("path", mode="before")
+    @classmethod
+    def validate_path(cls, value: Any) -> Any:
+        if value is not None and not isinstance(value, (str, Path)):
+            raise ValueError("must be a path string")
+        return value
+
+    @model_validator(mode="after")
+    def validate_driver_options(self) -> VaultProfile:
+        if self.driver == "keyring" and self.path is not None:
+            raise ValueError("path is only valid for file-based vault drivers")
+        if self.driver != "keyring" and self.path is None:
+            raise ValueError("file-based vault drivers require path")
+        return self
+
+
 class ConnectionProfile(_ConfigModel):
     username: StrictStr | None = Field(default=None, min_length=1)
-    password: StrictStr | PasswordConfig | None = Field(default=None, repr=False)
+    password: StrictStr | PasswordConfig | VaultPasswordRef | None = Field(
+        default=None, repr=False
+    )
     identity_file: Path | None = None
     port: StrictInt | None = Field(default=None, ge=1, le=65_535)
     timeout: float | None = Field(default=None, gt=0)
@@ -97,7 +129,9 @@ class JumpProfileFragment(_ConfigModel):
 
     host: StrictStr | None = Field(default=None, min_length=1)
     username: StrictStr | None = Field(default=None, min_length=1)
-    password: StrictStr | PasswordConfig | None = Field(default=None, repr=False)
+    password: StrictStr | PasswordConfig | VaultPasswordRef | None = Field(
+        default=None, repr=False
+    )
     identity_file: Path | None = None
     port: StrictInt | None = Field(default=None, ge=1, le=65_535)
     known_hosts: Path | None = None
@@ -120,7 +154,9 @@ class JumpProfileFragment(_ConfigModel):
 class JumpProfile(_ConfigModel):
     host: StrictStr = Field(min_length=1)
     username: StrictStr | None = Field(default=None, min_length=1)
-    password: StrictStr | PasswordConfig | None = Field(default=None, repr=False)
+    password: StrictStr | PasswordConfig | VaultPasswordRef | None = Field(
+        default=None, repr=False
+    )
     identity_file: Path | None = None
     port: StrictInt = Field(default=22, ge=1, le=65_535)
     known_hosts: Path | None = None
@@ -154,6 +190,7 @@ class ScarfConfigFile(_ConfigModel):
     hosts: dict[StrictStr, ConnectionProfile] = Field(default_factory=dict)
     networks: dict[StrictStr, ConnectionProfile] = Field(default_factory=dict)
     jumps: dict[StrictStr, JumpProfileFragment] = Field(default_factory=dict)
+    vaults: dict[StrictStr, VaultProfile] = Field(default_factory=dict)
 
     @field_validator("version")
     @classmethod
@@ -187,6 +224,7 @@ class ScarfConfig(_ConfigModel):
         tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ConnectionProfile], ...
     ] = ()
     jumps: dict[str, JumpProfile] = Field(default_factory=dict)
+    vaults: dict[str, VaultProfile] = Field(default_factory=dict)
 
     @classmethod
     def empty(cls) -> ScarfConfig:
@@ -248,6 +286,7 @@ def load_config(*, cwd: Path | None = None, home: Path | None = None) -> ScarfCo
         "hosts": {},
         "networks": {},
         "jumps": {},
+        "vaults": {},
     }
 
     user_file = home_dir / ".scarf" / "config.toml"
@@ -340,7 +379,9 @@ def _normalize_paths(value: Any, base: Path) -> Any:
     if isinstance(value, dict):
         normalized: dict[str, Any] = {}
         for key, item in value.items():
-            if key in {"identity_file", "known_hosts"} and isinstance(item, str):
+            if key in {"identity_file", "known_hosts", "path"} and isinstance(
+                item, str
+            ):
                 try:
                     candidate = Path(item).expanduser()
                 except RuntimeError as exc:
@@ -366,6 +407,7 @@ def _merge_config(destination: dict[str, Any], incoming: dict[str, Any]) -> None
     for section in ("hosts", "networks", "jumps"):
         for name, profile in incoming.get(section, {}).items():
             _merge_profile(destination[section].setdefault(name, {}), profile)
+    destination["vaults"].update(incoming.get("vaults", {}))
 
 
 def _merge_profile(destination: dict[str, Any], incoming: dict[str, Any]) -> None:
@@ -402,6 +444,10 @@ def _validate_config(raw: dict[str, Any]) -> ScarfConfig:
             name: JumpProfile.model_validate(profile)
             for name, profile in raw["jumps"].items()
         }
+        vaults = {
+            name: VaultProfile.model_validate(profile)
+            for name, profile in raw["vaults"].items()
+        }
     except ValidationError as exc:
         raise ConfigError(
             f"Invalid merged Scarf configuration: {_validation_summary(exc)}"
@@ -415,13 +461,29 @@ def _validate_config(raw: dict[str, Any]) -> ScarfConfig:
             raise ConfigError(
                 f"{profile_name} refers to unknown jump profile {profile.jump!r}"
             )
+        _validate_password_vault(profile_name, profile.password, vaults)
+
+    for name, profile in jumps.items():
+        _validate_password_vault(f"jumps.{name}", profile.password, vaults)
 
     return ScarfConfig(
         defaults=defaults,
         hosts=hosts,
         networks=networks,
         jumps=jumps,
+        vaults=vaults,
     )
+
+
+def _validate_password_vault(
+    profile_name: str,
+    password: StrictStr | PasswordConfig | VaultPasswordRef | None,
+    vaults: dict[str, VaultProfile],
+) -> None:
+    if isinstance(password, VaultPasswordRef) and password.vault not in vaults:
+        raise ConfigError(
+            f"{profile_name} refers to unknown password vault {password.vault!r}"
+        )
 
 
 def _validation_summary(exc: ValidationError) -> str:
