@@ -75,7 +75,7 @@ override environment values, which override TOML settings, which override
 built-in defaults.
 
 The TOML file supports `[defaults]`, `[hosts."pattern"]`,
-`[networks."CIDR"]`, and `[jumps.name]` tables. Connection fields are
+`[networks."CIDR"]`, `[jumps.name]`, and `[vaults.name]` tables. Connection fields are
 `username`, `password`, `password_env` (compatibility), `identity_file`,
 `port`, `timeout`, `known_hosts`, `verify_host_key`, `allow_ip_reuse`, and
 `jump`. Host patterns use shell-style wildcards. Network profiles match target IP addresses; broader
@@ -83,12 +83,13 @@ matching networks apply before narrower networks, followed by matching host
 profiles.
 For equal-specificity host patterns, names are applied in sorted order.
 
-`password` accepts either a plain string or a table with `value` and `env`
-fields. `env` names an environment variable; its non-empty value overrides
-`value`, with `value` used as the fallback. An `env`-only table requires the
-named environment variable to be set. The former top-level `password_env`
+`password` accepts a plain string, a table with `value` and `env`, or a vault
+reference with `vault` and `key`. For a value/env table, a non-empty `env`
+value overrides `value`; `value` is the fallback. An env-only table requires
+the named environment variable to be set. The former top-level `password_env`
 field remains accepted for compatibility; new configs should put `env` under
-`password`. If neither password setting nor `identity_file` is configured,
+`password`. A vault reference selects a configured `[vaults.name]` driver. If
+neither password setting nor `identity_file` is configured,
 Scarf uses `SCARF_SSH_PASSWORD` or its built-in default. `identity_file` cannot
 be combined with a password setting. Plain-text passwords are stored in the
 config file, so project config files containing them should not be committed.
@@ -104,12 +105,22 @@ Configured password sources are resolved when a command connects to a device.
 Discovery-only `scan` and `info` commands use profile ports and timeouts without
 requiring target credentials.
 
-Jump profiles accept a host, port, username, key path, password string or
-`value`/`env` table, compatibility `password_env`, and known-hosts path. A
+Jump profiles accept a host, port, username, key path, password string,
+`value`/`env` table, vault reference, and known-hosts path. A
 connection profile may select one with `jump = "name"`. This configuration is validated, but
 selecting a jump profile currently produces an unsupported-feature error;
 Scarf does not yet tunnel target connections through it. See the
 [user quickstart](docs/quickstart/user.md) for a TOML example.
+
+Vault drivers are `keyring`, `plaintext-file`, and `encrypted-file`. The
+`keyring` driver selects the highest-priority secure backend without using its
+plaintext-file fallback. The `plaintext-file` driver is POSIX-only, uses
+`keyrings.alt`, and sets user-only file permissions. The `encrypted-file`
+driver uses AES-GCM with a Scrypt-derived key, prompts for its unlock password,
+and serializes updates across processes. File drivers require a `path` relative
+to the config file when not absolute. `scarf vault set
+<vault> <key>` stores a value through a hidden prompt, and `scarf vault delete
+<vault> <key>` removes it after confirmation.
 
 ### `scarf info`
 

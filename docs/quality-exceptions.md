@@ -2,17 +2,18 @@
 
 No active quality exceptions.
 
-## Deferred feature gap: secret vault integration
+## Deferred feature gap: remote secret vault integration
 
-- **Scope:** TOML connection profiles can store `password` in plain text; Scarf
-  does not integrate with a secret vault.
-- **Context:** Current configuration support targets lab deployments.
-- **Risk:** A plain-text password can be exposed to anyone who can read the
-  config file, and a project config may be committed accidentally.
-- **Interim measure:** Use a password table with `env` and no `value` to keep
-  the secret out of TOML, and avoid committing config files containing plain
-  `password` values.
-- **Next step:** Design a secret-provider interface before supporting
-  real-world deployments.
-- **Removal condition:** Scarf supports and documents retrieval from an
-  approved secret provider.
+- **Scope:** Scarf supports local files and system keychains, but not remote or
+  enterprise vault services.
+- **Context:** Initial vault support targets local lab deployments.
+- **Risk:** Plaintext files expose secrets to users and processes that can read
+  them; encrypted-file and OS-keychain access depends on their unlock and
+  key-management configuration.
+- **Interim measure:** Prefer the system keyring or encrypted-file driver when
+  local protection at rest is needed. Do not treat `plaintext-file` as secure
+  storage.
+- **Next step:** Add a remote provider when a concrete service and
+  authentication workflow are selected.
+- **Removal condition:** Scarf supports and documents the approved remote
+  provider.

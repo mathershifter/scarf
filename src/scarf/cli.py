@@ -14,6 +14,7 @@ from scarf.application import (
 )
 from scarf.config import ConfigError
 from scarf.settings import TargetConfigurationError, configure_settings
+from scarf.vault import VaultError
 
 
 @click.group()
@@ -206,6 +207,40 @@ def run(ctx, command, watch, parse_output, platform, template_dir, rate) -> None
 def stream(ctx, command, watch, rate) -> None:
     """Stream command output as it arrives from each target."""
     _invoke(stream_command(ctx.obj, command, watch=watch, rate=rate))
+
+
+@cli.group()
+def vault() -> None:
+    """Manage passwords in configured vaults."""
+
+
+@vault.command("set")
+@click.argument("vault_name")
+@click.argument("key")
+@click.pass_context
+def vault_set(ctx, vault_name: str, key: str) -> None:
+    """Store a password in a configured vault."""
+    password = click.prompt("Password", hide_input=True, confirmation_prompt=True)
+    try:
+        ctx.obj.set_vault_password(vault_name, key, password)
+    except VaultError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"Stored credential {key!r} in vault {vault_name!r}.")
+
+
+@vault.command("delete")
+@click.argument("vault_name")
+@click.argument("key")
+@click.pass_context
+def vault_delete(ctx, vault_name: str, key: str) -> None:
+    """Delete a password from a configured vault."""
+    if not click.confirm(f"Delete credential {key!r} from vault {vault_name!r}?"):
+        raise click.Abort
+    try:
+        ctx.obj.delete_vault_password(vault_name, key)
+    except VaultError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"Deleted credential {key!r} from vault {vault_name!r}.")
 
 
 def main() -> None:
