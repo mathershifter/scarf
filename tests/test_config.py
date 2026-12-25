@@ -10,7 +10,7 @@ from scarf.config import (
     ScarfConfig,
     load_config,
 )
-from scarf.device import PublicKeyHandler
+from scarf.device import PasswordListHandler, PublicKeyHandler
 from scarf.scanner import ProbeResult
 from scarf.settings import configure_settings
 
@@ -131,6 +131,59 @@ def test_settings_resolve_profile_options_and_secret_from_environment(
     assert options.timeout == 3.5
     assert options.known_hosts == project / "lab_known_hosts"
     assert options.allow_ip_reuse is True
+
+
+def test_password_list_resolves_plain_environment_and_fallback_sources(
+    tmp_path, monkeypatch
+):
+    home = tmp_path / "home"
+    project = home / "project"
+    write(
+        project / ".scarf",
+        '[hosts."switch-a.example.net"]\n'
+        'username = "lab-user"\n'
+        'password = ["first-secret", { value = "fallback", env = "SCARF_ALT_PASS" }, '
+        '{ env = "SCARF_REQUIRED_PASS" }]\n',
+    )
+    monkeypatch.setenv("SCARF_ALT_PASS", "override")
+    monkeypatch.setenv("SCARF_REQUIRED_PASS", "environment-secret")
+    for name in (
+        "SCARF_SSH_USERNAME",
+        "SCARF_SSH_PASSWORD",
+        "SCARF_VERIFY_HOST_KEY",
+        "SCARF_ALLOW_IP_REUSE",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+    auth = (
+        configure_settings(targets=["switch-a.example.net"], cwd=project, home=home)
+        .connection_options("switch-a.example.net")
+        .auth
+    )
+
+    assert isinstance(auth, PasswordListHandler)
+    assert auth.passwords == ("first-secret", "override", "environment-secret")
+    assert "first-secret" not in repr(auth)
+
+
+@pytest.mark.parametrize(
+    ("password_config", "message"),
+    [
+        ("password = []", "at least one password source"),
+        ('password = ["", "valid"]', "password sources must not be empty"),
+        (
+            'password = ["first", "second"]\npassword_env = "SCARF_PASS"',
+            "cannot be combined with a password list",
+        ),
+    ],
+)
+def test_invalid_password_lists_fail_config_validation(
+    tmp_path, password_config, message
+):
+    write(tmp_path / ".scarf", f"[defaults]\n{password_config}\n")
+
+    with pytest.raises(ConfigError, match=message):
+        load_config(cwd=tmp_path, home=tmp_path / "home")
 
 
 def test_cli_and_environment_values_override_profile(tmp_path, monkeypatch):

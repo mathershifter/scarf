@@ -13,8 +13,15 @@ from scarf.application import (
     stream_command,
 )
 from scarf.config import ConfigError
+from scarf.device import AuthenticationFailure
 from scarf.settings import TargetConfigurationError, configure_settings
 from scarf.vault import VaultError
+
+
+class AuthenticationClickException(click.ClickException):
+    """Report SSH authentication failures with the conventional exit code."""
+
+    exit_code = 255
 
 
 @click.group()
@@ -104,6 +111,8 @@ def _invoke(action) -> None:
         raise click.UsageError(str(exc)) from exc
     except TargetConfigurationError as exc:
         raise click.UsageError(str(exc)) from exc
+    except AuthenticationFailure as exc:
+        raise AuthenticationClickException(str(exc)) from exc
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
     except KeyboardInterrupt:
