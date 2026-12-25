@@ -83,16 +83,23 @@ matching networks apply before narrower networks, followed by matching host
 profiles.
 For equal-specificity host patterns, names are applied in sorted order.
 
-`password` accepts a plain string, a table with `value` and `env`, or a vault
-reference with `vault` and `key`. For a value/env table, a non-empty `env`
-value overrides `value`; `value` is the fallback. An env-only table requires
-the named environment variable to be set. The former top-level `password_env`
-field remains accepted for compatibility; new configs should put `env` under
+`password` accepts a plain string, a table with `value` and `env`, a vault
+reference with `vault` and `key`, or a list of those sources. For a value/env
+table, a non-empty `env` value overrides `value`; `value` is the fallback. An
+env-only table requires the named environment variable to be set. The former
+top-level `password_env` field remains accepted for compatibility, but cannot
+be combined with a password list; new configs should put `env` under
 `password`. A vault reference selects a configured `[vaults.name]` driver. If
 neither password setting nor `identity_file` is configured,
 Scarf uses `SCARF_SSH_PASSWORD` or its built-in default. `identity_file` cannot
 be combined with a password setting. Plain-text passwords are stored in the
 config file, so project config files containing them should not be committed.
+For password lists, Scarf tries entries in order. After an entry succeeds, its
+index is cached in memory per target for the current process and tried first
+on later connections. If that cached entry fails authentication, Scarf clears
+the cache and tries the remaining entries in their configured order. If all
+entries fail, Scarf raises an authentication error and the CLI exits with
+status 255.
 Relative identity and known-hosts paths are based on the file which defines
 them. Scarf reads known-hosts files and does not persist discovered
 fingerprints. A scanned device is pinned to the fingerprint found

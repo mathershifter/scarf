@@ -81,11 +81,13 @@ class VaultProfile(_ConfigModel):
         return self
 
 
+type PasswordSource = StrictStr | PasswordConfig | VaultPasswordRef
+type PasswordSetting = PasswordSource | list[PasswordSource] | None
+
+
 class ConnectionProfile(_ConfigModel):
     username: StrictStr | None = Field(default=None, min_length=1)
-    password: StrictStr | PasswordConfig | VaultPasswordRef | None = Field(
-        default=None, repr=False
-    )
+    password: PasswordSetting = Field(default=None, repr=False)
     identity_file: Path | None = None
     port: StrictInt | None = Field(default=None, ge=1, le=65_535)
     timeout: float | None = Field(default=None, gt=0)
@@ -113,9 +115,7 @@ class ConnectionProfile(_ConfigModel):
     @field_validator("password")
     @classmethod
     def validate_password(cls, value: Any) -> Any:
-        if isinstance(value, str) and not value:
-            raise ValueError("must not be empty")
-        return value
+        return _validate_password_setting(value)
 
     @model_validator(mode="after")
     def validate_auth_choice(self) -> ConnectionProfile:
@@ -129,9 +129,7 @@ class JumpProfileFragment(_ConfigModel):
 
     host: StrictStr | None = Field(default=None, min_length=1)
     username: StrictStr | None = Field(default=None, min_length=1)
-    password: StrictStr | PasswordConfig | VaultPasswordRef | None = Field(
-        default=None, repr=False
-    )
+    password: PasswordSetting = Field(default=None, repr=False)
     identity_file: Path | None = None
     port: StrictInt | None = Field(default=None, ge=1, le=65_535)
     known_hosts: Path | None = None
@@ -146,17 +144,13 @@ class JumpProfileFragment(_ConfigModel):
     @field_validator("password")
     @classmethod
     def validate_password(cls, value: Any) -> Any:
-        if isinstance(value, str) and not value:
-            raise ValueError("must not be empty")
-        return value
+        return _validate_password_setting(value)
 
 
 class JumpProfile(_ConfigModel):
     host: StrictStr = Field(min_length=1)
     username: StrictStr | None = Field(default=None, min_length=1)
-    password: StrictStr | PasswordConfig | VaultPasswordRef | None = Field(
-        default=None, repr=False
-    )
+    password: PasswordSetting = Field(default=None, repr=False)
     identity_file: Path | None = None
     port: StrictInt = Field(default=22, ge=1, le=65_535)
     known_hosts: Path | None = None
@@ -171,9 +165,7 @@ class JumpProfile(_ConfigModel):
     @field_validator("password")
     @classmethod
     def validate_password(cls, value: Any) -> Any:
-        if isinstance(value, str) and not value:
-            raise ValueError("must not be empty")
-        return value
+        return _validate_password_setting(value)
 
     @model_validator(mode="after")
     def validate_auth_choice(self) -> JumpProfile:
@@ -365,6 +357,11 @@ def _normalize_legacy_password_env(contents: dict[str, Any]) -> dict[str, Any]:
                 raise ConfigError("Use password.env or legacy password_env, not both")
             password = dict(password)
             password["env"] = env
+        elif isinstance(password, list):
+            raise ConfigError(
+                "Legacy password_env cannot be combined with a password list; "
+                "set env on each password entry instead"
+            )
         elif isinstance(password, str):
             password = {"value": password, "env": env}
         elif password is None:
@@ -477,13 +474,26 @@ def _validate_config(raw: dict[str, Any]) -> ScarfConfig:
 
 def _validate_password_vault(
     profile_name: str,
-    password: StrictStr | PasswordConfig | VaultPasswordRef | None,
+    password: PasswordSetting,
     vaults: dict[str, VaultProfile],
 ) -> None:
-    if isinstance(password, VaultPasswordRef) and password.vault not in vaults:
-        raise ConfigError(
-            f"{profile_name} refers to unknown password vault {password.vault!r}"
-        )
+    sources = password if isinstance(password, list) else [password]
+    for source in sources:
+        if isinstance(source, VaultPasswordRef) and source.vault not in vaults:
+            raise ConfigError(
+                f"{profile_name} refers to unknown password vault {source.vault!r}"
+            )
+
+
+def _validate_password_setting(value: Any) -> Any:
+    if isinstance(value, str) and not value:
+        raise ValueError("must not be empty")
+    if isinstance(value, list):
+        if not value:
+            raise ValueError("must contain at least one password source")
+        if any(isinstance(source, str) and not source for source in value):
+            raise ValueError("password sources must not be empty")
+    return value
 
 
 def _validation_summary(exc: ValidationError) -> str:

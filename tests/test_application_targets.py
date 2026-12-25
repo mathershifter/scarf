@@ -1,6 +1,9 @@
+import asyncio
+
 import pytest
 
 from scarf import application
+from scarf.device import AuthenticationFailure
 from scarf.result import Result
 from scarf.settings import Settings, TargetConfigurationError
 
@@ -76,6 +79,56 @@ async def test_run_uses_direct_device_and_preserves_target(monkeypatch, target):
     assert created[0].target == target
     assert created[0].commands == ["show version"]
     assert printed == [f"[dim]{target}[/dim] version output"]
+
+
+@pytest.mark.asyncio
+async def test_dispatch_raises_after_any_device_authentication_failure(monkeypatch):
+    class AuthenticationFailedDevice(FakeDevice):
+        async def connect(self):
+            raise AuthenticationFailure(self.target)
+
+    monkeypatch.setattr(
+        application,
+        "Device",
+        lambda *args, **kwargs: AuthenticationFailedDevice(*args, **kwargs),
+    )
+
+    with pytest.raises(AuthenticationFailure, match="edge-sw.lab"):
+        await application.run_command(
+            make_settings(targets=["edge-sw.lab"], scan_targets=[]),
+            ("show", "version"),
+            watch=False,
+            rate=10,
+            parse_output=False,
+            platform=None,
+            template_dir=None,
+        )
+
+
+@pytest.mark.asyncio
+async def test_watch_device_stream_stops_on_authentication_failure():
+    candidate = FakeDevice("edge-sw.lab")
+    failure_event = asyncio.Event()
+    waiting_for_next = asyncio.Event()
+
+    async def device_stream():
+        yield candidate
+        waiting_for_next.set()
+        await asyncio.Event().wait()
+
+    async def consume():
+        return [
+            device
+            async for device in application._until_authentication_failure(
+                device_stream(), failure_event
+            )
+        ]
+
+    task = asyncio.create_task(consume())
+    await waiting_for_next.wait()
+    failure_event.set()
+
+    assert await asyncio.wait_for(task, timeout=1) == [candidate]
 
 
 @pytest.mark.asyncio
