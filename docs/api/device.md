@@ -25,7 +25,9 @@ exit. `auth` may be omitted to use AsyncSSH's default username and
 authentication methods, or supplied as an `(username, password)` tuple.
 Direct connections use AsyncSSH's configured known-hosts file by default.
 Pass `known_hosts=None` to disable host-key validation or provide a custom
-known-hosts path.
+known-hosts path. `Device.connect()` raises `AuthenticationFailure` when the
+SSH server rejects authentication; the Scarf CLI exits with status `255` for
+these failures.
 
 ## Scanner-backed connections
 

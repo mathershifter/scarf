@@ -7,6 +7,7 @@ from click.testing import CliRunner
 
 import scarf.cli as cli_module
 from scarf.application import CommandUsageError
+from scarf.device import AuthenticationFailure
 from scarf.settings import TargetConfigurationError
 
 
@@ -48,6 +49,21 @@ def test_invoke_handles_keyboard_interrupt(monkeypatch):
     cli_module._invoke(None)
 
     assert output == ["\nInterrupted."]
+
+
+def test_cli_uses_exit_code_255_for_authentication_failures(monkeypatch):
+    async def fail_authentication(*_args, **_kwargs):
+        raise AuthenticationFailure("switch-a.lab")
+
+    monkeypatch.setattr(cli_module, "configure_settings", lambda **_kwargs: object())
+    monkeypatch.setattr(cli_module, "run_command", fail_authentication)
+    result = CliRunner().invoke(
+        cli_module.cli,
+        ["--target", "switch-a.lab", "run", "show", "version"],
+    )
+
+    assert result.exit_code == 255
+    assert "SSH authentication failed for switch-a.lab" in result.output
 
 
 @pytest.mark.parametrize(

@@ -9,6 +9,7 @@ from click.testing import CliRunner
 
 from scarf.cli import cli
 from scarf.config import ConfigError, VaultProfile, load_config
+from scarf.device import PasswordListHandler
 from scarf.settings import configure_settings
 from scarf.vault import (
     EncryptedFileDriver,
@@ -315,11 +316,51 @@ def test_connection_password_is_resolved_from_vault_reference(tmp_path, monkeypa
     )
 
 
+def test_password_list_resolves_vault_references(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    project = home / "project"
+    write(
+        home / ".scarf" / "config.toml",
+        "[vaults.lab]\n"
+        'driver = "plaintext-file"\n'
+        'path = "vaults/lab.ini"\n'
+        '[hosts."switch-a.lab"]\n'
+        'username = "lab-admin"\n'
+        'password = [{ vault = "lab", key = "switch-a" }, "fallback"]\n',
+    )
+    for name in (
+        "SCARF_SSH_USERNAME",
+        "SCARF_SSH_PASSWORD",
+        "SCARF_VERIFY_HOST_KEY",
+        "SCARF_ALLOW_IP_REUSE",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+    settings = configure_settings(targets=["switch-a.lab"], cwd=project, home=home)
+    settings.set_vault_password("lab", "switch-a", "vault-secret")
+    auth = settings.connection_options("switch-a.lab").auth
+
+    assert isinstance(auth, PasswordListHandler)
+    assert auth.passwords == ("vault-secret", "fallback")
+
+
 def test_unknown_vault_reference_fails_config_loading(tmp_path):
     project = tmp_path / "project"
     write(
         project / ".scarf",
         '[hosts."switch-a.lab"]\npassword = { vault = "missing", key = "switch-a" }\n',
+    )
+
+    with pytest.raises(ConfigError, match="unknown password vault 'missing'"):
+        load_config(cwd=project, home=tmp_path / "home")
+
+
+def test_unknown_vault_reference_in_password_list_fails_config_loading(tmp_path):
+    project = tmp_path / "project"
+    write(
+        project / ".scarf",
+        '[hosts."switch-a.lab"]\n'
+        'password = ["first", { vault = "missing", key = "switch-a" }]\n',
     )
 
     with pytest.raises(ConfigError, match="unknown password vault 'missing'"):

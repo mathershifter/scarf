@@ -75,6 +75,22 @@ identity_file = "~/.ssh/bastion_ed25519"
 known_hosts = "~/.scarf/known_hosts"
 ```
 
+To try multiple password sources, set `password` to an array. Entries are
+tried in order; each can be a string, a `{ value, env }` table, or a vault
+reference:
+
+```toml
+[hosts."switch-a.lab.example"]
+username = "lab-admin"
+password = ["current-lab-password", { env = "SCARF_OLD_LAB_PASSWORD" }]
+```
+
+Scarf caches the successful entry index per target in memory for the current
+process and tries it first on later connections. If it fails authentication,
+Scarf clears the cache and tries the remaining entries in configured order.
+When all entries fail, the CLI exits with status `255`. Use an array of
+env-only or vault-reference entries to keep passwords out of TOML.
+
 To use a user-local trust file for direct targets, put `known_hosts =
 "known_hosts"` under `[defaults]` in `~/.scarf/config.toml`; this resolves to
 `~/.scarf/known_hosts`. Scarf reads the file but does not add scanned keys to
@@ -82,13 +98,14 @@ it automatically.
 
 Supported connection fields are `username`, `password`, `password_env`,
 `identity_file`, `port`, `timeout`, `known_hosts`, `verify_host_key`,
-`allow_ip_reuse`, and `jump`. `password` accepts a plain string or a table with
-`value` and `env` fields. `env` names an environment variable and overrides
-`value` when non-empty; otherwise Scarf falls back to `value`. An `env`-only
-table requires that variable to be set. The former top-level `password_env`
-field remains accepted for compatibility; new configs should put `env` under
-`password`. If neither password setting nor `identity_file` is set, Scarf uses
-`SCARF_SSH_PASSWORD` or its built-in default. `identity_file` cannot be
+`allow_ip_reuse`, and `jump`. `password` accepts a plain string, a table with
+`value` and `env` fields, a vault reference, or a list of those sources. `env`
+names an environment variable and overrides `value` when non-empty; otherwise
+Scarf falls back to `value`. An `env`-only table requires that variable to be
+set. The former top-level `password_env` field remains accepted for
+compatibility and cannot be combined with a password list; new configs should
+put `env` under `password`. If neither password setting nor `identity_file` is
+set, Scarf uses `SCARF_SSH_PASSWORD` or its built-in default. `identity_file` cannot be
 combined with a password setting. Plain-text password values are stored in the
 TOML file, so avoid putting them in project config files that may be committed.
 Relative key and known-hosts paths are relative to the file which defines them.

@@ -6,7 +6,7 @@ import asyncssh
 import rich
 from rich.console import Console
 
-from scarf.device import Device, DeviceError, RunError
+from scarf.device import AuthenticationFailure, Device, DeviceError, RunError
 from scarf.scanner import Scanner, SentinelDevice
 from scarf.settings import Settings
 
@@ -43,6 +43,32 @@ async def _direct_devices(settings: Settings) -> AsyncIterator[Device]:
         )
 
 
+async def _until_authentication_failure(
+    devices: AsyncIterator[Device], failure_event: asyncio.Event
+) -> AsyncIterator[Device]:
+    iterator = aiter(devices)
+
+    async def next_device() -> Device:
+        return await anext(iterator)
+
+    while True:
+        next_candidate = asyncio.create_task(next_device())
+        auth_failure = asyncio.create_task(failure_event.wait())
+        done, _ = await asyncio.wait(
+            (next_candidate, auth_failure), return_when=asyncio.FIRST_COMPLETED
+        )
+        if auth_failure in done or failure_event.is_set():
+            next_candidate.cancel()
+            await asyncio.gather(next_candidate, return_exceptions=True)
+            return
+        auth_failure.cancel()
+        await asyncio.gather(auth_failure, return_exceptions=True)
+        try:
+            yield next_candidate.result()
+        except StopAsyncIteration:
+            return
+
+
 async def _dispatch(
     settings: Settings,
     body: Callable[[Device, str], Awaitable[None]],
@@ -59,6 +85,8 @@ async def _dispatch(
     pending: dict[str, Device] = {}
     active: dict[str, tuple[str | None, asyncio.Task[None]]] = {}
     condition = asyncio.Condition()
+    authentication_failures: list[AuthenticationFailure] = []
+    authentication_failure_event = asyncio.Event()
     closing = False
     discovered = 0
 
@@ -69,6 +97,10 @@ async def _dispatch(
             console.log(f"[green]Connected to {candidate.target}[/green]")
             prefix = f"[dim]{candidate.target}[/dim] "
             await body(candidate, prefix)
+        except AuthenticationFailure as exc:
+            authentication_failures.append(exc)
+            authentication_failure_event.set()
+            console.log(f"[yellow]Could not use {candidate.target}: {exc}[/yellow]")
         except (OSError, asyncssh.Error, DeviceError, TimeoutError) as exc:
             console.log(f"[yellow]Could not use {candidate.target}: {exc}[/yellow]")
         finally:
@@ -108,7 +140,12 @@ async def _dispatch(
 
     workers = [asyncio.create_task(worker()) for _ in range(8)]
     try:
-        async for candidate in devices:
+        candidates = (
+            _until_authentication_failure(devices, authentication_failure_event)
+            if watch
+            else devices
+        )
+        async for candidate in candidates:
             if isinstance(candidate, SentinelDevice):
                 console.log(f"[red]Lost {candidate.target}[/red]")
                 async with condition:
@@ -133,6 +170,13 @@ async def _dispatch(
             closing = True
             condition.notify_all()
         await asyncio.gather(*workers)
+        if authentication_failures:
+            failed_targets = [
+                target
+                for failure in authentication_failures
+                for target in failure.targets
+            ]
+            raise AuthenticationFailure(failed_targets)
         return discovered
     except BaseException:
         async with condition:

@@ -1,6 +1,7 @@
 import asyncio
 import enum
 import fcntl
+import hashlib
 import os
 import shlex
 from collections.abc import AsyncIterator, Sequence
@@ -43,6 +44,23 @@ class HostKeyClient(asyncssh.SSHClient):
 
 class DeviceError(Exception):
     pass
+
+
+class AuthenticationFailure(DeviceError):
+    """SSH authentication failed for one or more targets."""
+
+    def __init__(self, targets: str | Sequence[str]):
+        normalized: tuple[str, ...]
+        if isinstance(targets, str):
+            normalized = (targets,)
+        else:
+            normalized = tuple(sorted(set(targets)))
+        self.targets = normalized
+        if len(normalized) == 1:
+            message = f"SSH authentication failed for {normalized[0]}"
+        else:
+            message = "SSH authentication failed for " + ", ".join(normalized)
+        super().__init__(message)
 
 
 class SessionError(DeviceError):
@@ -89,6 +107,62 @@ class PasswordHandler(AuthHandler):
 
     username: str
     password: str = dataclass_field(repr=False)
+
+
+class PasswordAttemptCache:
+    """Cache the successful password index per target and password list."""
+
+    def __init__(self) -> None:
+        self._successful: dict[str, tuple[bytes, int]] = {}
+
+    def preferred_index(self, target: str, passwords: tuple[str, ...]) -> int | None:
+        cached = self._successful.get(target)
+        if cached is None or cached[0] != _password_fingerprint(passwords):
+            return None
+        return cached[1]
+
+    def remember(self, target: str, passwords: tuple[str, ...], index: int) -> None:
+        self._successful[target] = (_password_fingerprint(passwords), index)
+
+    def reset(self, target: str) -> None:
+        self._successful.pop(target, None)
+
+
+def _password_fingerprint(passwords: tuple[str, ...]) -> bytes:
+    digest = hashlib.sha256()
+    for password in passwords:
+        encoded = password.encode("utf-8")
+        digest.update(len(encoded).to_bytes(8, "big"))
+        digest.update(encoded)
+    return digest.digest()
+
+
+class PasswordListHandler(AuthHandler):
+    """Try configured passwords in order and cache the successful index."""
+
+    def __init__(
+        self,
+        username: str,
+        passwords: tuple[str, ...],
+        target: str,
+        cache: PasswordAttemptCache,
+    ) -> None:
+        self.username = username
+        self.passwords = passwords
+        self.target = target
+        self.cache = cache
+
+    def attempt_order(self) -> tuple[int, ...]:
+        preferred = self.cache.preferred_index(self.target, self.passwords)
+        if preferred is None:
+            return tuple(range(len(self.passwords)))
+        return (preferred, *(i for i in range(len(self.passwords)) if i != preferred))
+
+    def remember_success(self, index: int) -> None:
+        self.cache.remember(self.target, self.passwords, index)
+
+    def reset_cache(self) -> None:
+        self.cache.reset(self.target)
 
 
 @dataclass
@@ -195,7 +269,6 @@ class Device:
 
     async def connect(self) -> None:
         """Connect using known hosts, or verify a scanner-supplied identity."""
-        auth_kwargs = self._auth.get_auth_kwargs() if self._auth is not None else {}
         known_hosts = self._known_hosts
         client_factory = None
         host_key_client: HostKeyClient | None = None
@@ -205,7 +278,53 @@ class Device:
             known_hosts = _EMPTY_KNOWN_HOSTS
             host_key_client = HostKeyClient(self._identity)
             client_factory = lambda: host_key_client
-        conn = await asyncio.wait_for(
+
+        if isinstance(self._auth, PasswordListHandler):
+            cached_index = self._auth.cache.preferred_index(
+                self._auth.target, self._auth.passwords
+            )
+            last_auth_error: asyncssh.PermissionDenied | None = None
+            for index in self._auth.attempt_order():
+                try:
+                    conn = await self._open_connection(
+                        {
+                            "username": self._auth.username,
+                            "password": self._auth.passwords[index],
+                            "preferred_auth": [AuthMethod.PASSWORD.value],
+                        },
+                        known_hosts,
+                        client_factory,
+                    )
+                except asyncssh.PermissionDenied as exc:
+                    if index == cached_index:
+                        self._auth.reset_cache()
+                        cached_index = None
+                    last_auth_error = exc
+                    continue
+
+                await self._accept_connection(conn, host_key_client)
+                self._auth.remember_success(index)
+                return
+
+            assert last_auth_error is not None
+            self._auth.reset_cache()
+            raise AuthenticationFailure(self._target) from last_auth_error
+
+        auth_kwargs = self._auth.get_auth_kwargs() if self._auth is not None else {}
+        try:
+            conn = await self._open_connection(auth_kwargs, known_hosts, client_factory)
+        except asyncssh.PermissionDenied as exc:
+            raise AuthenticationFailure(self._target) from exc
+
+        await self._accept_connection(conn, host_key_client)
+
+    async def _open_connection(
+        self,
+        auth_kwargs: dict[str, Any],
+        known_hosts: KnownHosts,
+        client_factory: Any,
+    ) -> asyncssh.SSHClientConnection:
+        return await asyncio.wait_for(
             asyncssh.connect(
                 self._target,
                 port=self._port,
@@ -215,6 +334,12 @@ class Device:
             ),
             timeout=self._timeout,
         )
+
+    async def _accept_connection(
+        self,
+        conn: asyncssh.SSHClientConnection,
+        host_key_client: HostKeyClient | None,
+    ) -> None:
         self._conn = conn
         try:
             if host_key_client and host_key_client.fingerprint != self._identity:
